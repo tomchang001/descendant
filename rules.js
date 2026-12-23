@@ -316,7 +316,8 @@
   // makeItem stamps `rules` with the latest, so only older pieces move.
   // 2: the school affixes and Keen raised to beat Intelligence and
   // Strength (2026-12-17, balance.js affixes).
-  const RESCALE = { 2: Object.fromEntries(['fiery', 'frozen', 'arcane', 'charged', 'keen'].map((a) => [a, [0.10, 0.025]])) };
+  // 3: Wisdom grows 0.2 a depth, was 0.1 (2026-12-22).
+  const RESCALE = { 2: Object.fromEntries(['fiery', 'frozen', 'arcane', 'charged', 'keen'].map((a) => [a, [0.10, 0.025]])), 3: { wis: [1, 0.1] } };
   const RULES = Math.max(...Object.keys(RESCALE).map(Number));
   function rescale(it) {
     for (let v = (it.rules || 1) + 1; v <= RULES; v++) {
@@ -585,6 +586,8 @@
   // A kill's drops, each rolled apart, on the tile it died on.
   function drops(s, m, ev) {
     const T = MT(m), D = I.drop, out = [];
+    // The Tempest's own conduits pay nothing: he never runs out of them.
+    if (m.planted) return;
     // A boss always leaves a rare (test 14); its first kill's prize, the
     // book, is the line's business and the game's (s.bossDown).
     if (T.boss) out.push({ item: DG(s.dungeon).bossDrop ? wardItem(s.rand, s.depth, DG(s.dungeon).bossDrop) : makeItem(s.rand, s.depth, null, 'rare') });
@@ -617,10 +620,12 @@
   // by depth at the rate gear grows (see balance.js armour).
   const armourK = (depth = 1) => B.armour.k * (1 + B.items.grow * (Math.max(1, depth) - 1));
   const armourCut = (A, depth = 1) => A / (A + armourK(depth));
-  // A monster's hit after armour: the share first, then the flat.
-  function afterArmour(H, dmg, depth = 1) {
+  // A monster's hit after armour: the share first, then the flat. `share`:
+  // how much of the armour's cut the hit meets (storm's, half: balance.js
+  // elements.bare).
+  function afterArmour(H, dmg, depth = 1, share = 1) {
     const K = kit(H);
-    return Math.max(B.armour.minHit, Math.round(dmg * (1 - armourCut(K.armour, depth))) - K.flat);
+    return Math.max(B.armour.minHit, Math.round(dmg * (1 - armourCut(K.armour, depth) * share)) - K.flat);
   }
   // A spell's mana cost as cast, heavy armour included.
   // An epic's thrift takes its share off the spell's own cost first.
@@ -897,7 +902,7 @@
         const E = B.elites, pool = s.mons.filter((m) => !MT(m).boss && !m.escort), traits = Object.keys(E.traits);
         for (let ne = Math.floor(E.perLevel * L.monsters + r()); ne > 0 && pool.length; ne--) {
           const m = pool.splice(ri(r, 0, pool.length - 1), 1)[0], T = MT(m);
-          const ok = traits.filter((x) => !(x === 'frost' && (T.aura || T.element === 'fire')) && !(x === 'unseen' && T.lurks));
+          const ok = traits.filter((x) => !(x === 'frost' && (T.aura || T.element === 'fire')) && !(x === 'unseen' && (T.lurks || T.fixed)));
           m.elite = ok[ri(r, 0, ok.length - 1)];
           if (m.elite === 'soul') m.drain = Math.round(E.traits.soul.drain * scale(depth));
           m.hp = m.max = Math.round(m.hp * E.hp); m.dmg = Math.round(m.dmg * E.dmg);
@@ -947,8 +952,10 @@
   // anything. Being beside you finds it for good (the one side effect
   // here, so every caller agrees). Sense Monsters shows a lurker anyway
   // (sensed() goes by distance alone): that is its counter.
-  // One that glows (the Cinder King) needs only a clear line, no light.
-  const seesMon = (s, m) => (sees(s, m.x, m.y) || (!!MT(m).glows && los(s, s.hero.x, s.hero.y, m.x, m.y))) && (!MT(m).lurks || m.found || (cheb(m, s.hero) <= 1 && (m.found = true)));
+  // One that glows (the Cinder King) needs only a clear line, no light; a
+  // conduit glows once it is awake.
+  const aglow = (m) => { const g = MT(m).glows; return g === 'awake' ? m.awake : !!g; };
+  const seesMon = (s, m) => (sees(s, m.x, m.y) || (aglow(m) && los(s, s.hero.x, s.hero.y, m.x, m.y))) && (!MT(m).lurks || m.found || (cheb(m, s.hero) <= 1 && (m.found = true)));
 
   // ---- combat ----
   // Waking: the monster, and every sleeper within shout range of it.
@@ -1011,10 +1018,15 @@
       const H = s.hero, drain = school && kit(H)[school + 'Drain'], max = heroD(H).mp;
       const back = drain ? +Math.min(max - H.mp, drain * max).toFixed(1) : 0;
       if (back > 0) H.mp = +(H.mp + back).toFixed(1);
-      ev.push({ t: 'good', msg: `The ${MT(m).name} dies. +${m.xp} experience${m.gold ? `, +${m.gold} gold` : ''}${back > 0 ? `, +${back} mana` : ''}.` });
+      ev.push({ t: 'good', msg: `The ${MT(m).name} dies.${m.planted ? '' : ` +${m.xp} experience`}${m.gold ? `, +${m.gold} gold` : ''}${back > 0 ? `, +${back} mana` : ''}.` });
       // The boss's death opens the way out where he fell (test 14).
       if (MT(m).boss) {
         s.portal = [m.x, m.y]; s.bossDown = true;
+        // What he planted goes with him. Health to 0 as well: this turn's
+        // list of monsters, or a spell's, may still hold them.
+        const left = s.mons.filter((o) => o.planted);
+        for (const o of left) { o.hp = 0; s.mons.splice(s.mons.indexOf(o), 1); }
+        if (left.length) ev.push({ t: 'good', msg: `Without him the conduit${left.length > 1 ? 's go' : ' goes'} dark.` });
         ev.push({ t: 'r-rare', msg: 'Where he fell, the air tears open: a portal to town.' });
       }
       drops(s, m, ev);
@@ -1428,7 +1440,7 @@
       || (s.merchant && s.merchant.x === x && s.merchant.y === y) || (s.captive && s.captive.x === x && s.captive.y === y);
     for (const m of struck.filter((o) => o.hp > 0).sort((a, b) => euclid(b, H) - euclid(a, H))) {
       if (m.hp <= 0) continue;
-      const n = Math.round(MT(m).heavy || MT(m).boss ? sp.pushHeavy : sp.push), dx = Math.sign(m.x - H.x), dy = Math.sign(m.y - H.y);
+      const n = MT(m).fixed ? 0 : Math.round(MT(m).heavy || MT(m).boss ? sp.pushHeavy : sp.push), dx = Math.sign(m.x - H.x), dy = Math.sign(m.y - H.y);
       let moved = 0, into = null;
       const from = [m.x, m.y];
       while (moved < n) {
@@ -1746,9 +1758,13 @@
     return ev;
   }
 
+  // A conduit out of its reach is a light in the distance: it will never
+  // come. Counted, one you woke and left would stop your rest, your run and
+  // your mana wherever a line of it reached.
+  const tooFar = (s, m) => !!MT(m).fixed && euclid(m, s.hero) > MT(m).range + 0.5;
   // In a fight: an awake monster can see you (a line of sight, at any
   // distance; asleep or lost in the mist does not count).
-  const inFight = (s) => s.mons.some((m) => m.awake && los(s, m.x, m.y, s.hero.x, s.hero.y));
+  const inFight = (s) => s.mons.some((m) => m.awake && !tooFar(s, m) && los(s, m.x, m.y, s.hero.x, s.hero.y));
   // Your speed now: Dexterity's, halved while a frost bite chills you.
   const heroSpeed = (H) => heroD(H).speed * (H.buffs && H.buffs.chill ? 0.5 : 1);
 
@@ -1805,7 +1821,7 @@
   // sight, or you are hurt. Up to 500 turns at a time.
   function rest(s) {
     if (s.over) return [];
-    const H = s.hero, seen = () => s.mons.some((m) => seesMon(s, m));
+    const H = s.hero, seen = () => s.mons.some((m) => seesMon(s, m) && !tooFar(s, m));
     if (seen()) return [{ t: 'warn', msg: 'Not with something in sight.', free: true }];
     const ev = [];
     let n = 0;
@@ -1916,9 +1932,10 @@
 
   // A monster's hit on you, from its turn or its burst: dodge, armour and
   // resistance, ice, and what it leaves on you. True if it landed.
+  const SHOTS = ['shoots', 'hurls fire at', 'hurls a boulder at', 'strikes', 'buffets'];
   function hitHero(s, m, dmg, how, ev) {
     const T = MT(m), H = s.hero, near = cheb(m, H) === 1;
-    const name = seesMon(s, m) ? `The ${T.name}` : 'Something', shot = how === 'shoots' || how === 'hurls fire at';
+    const name = seesMon(s, m) ? `The ${T.name}` : 'Something', shot = SHOTS.includes(how);
     // Dexterity: a chance to dodge any attack, melee or arrow.
     // Tailwind (storm II): a share of what is shot goes astray.
     if (shot && H.buffs && H.buffs.tailwind && s.rand() < H.buffs.tailwind.astray) { ev.push({ t: 'good', msg: `The wind turns ${name.toLowerCase()}'s shot aside.` }); return false; }
@@ -1945,7 +1962,9 @@
     const el = T.element ? Math.round(dmg * B.elements.split) : 0;
     const res = T.element ? kit(H)[RES[T.element]] || 0 : 0;
     const elTook = Math.round(el * (1 - res)), resTook = el - elTook;
-    let took = (dmg - el > 0 ? afterArmour(H, dmg - el, s.depth) : 0) + elTook;
+    // Storm's physical half meets only part of the armour (elements.bare).
+    const bare = (B.elements.bare || {})[T.element];
+    let took = (dmg - el > 0 ? afterArmour(H, dmg - el, s.depth, bare == null ? 1 : bare) : 0) + elTook;
     took = Math.max(B.armour.minHit, took);
     const armTook = Math.max(0, dmg - resTook - took);
     // Ice Armor soaks what armour lets through, then breaks.
@@ -1995,7 +2014,12 @@
     const name = seesMon(s, m) ? `The ${T.name}` : 'Something';
     const hit = (dmg, how) => hitHero(s, m, dmg, how, ev);
     // Frozen: held where it stands. It still strikes or shoots from there.
-    const held = m.frozen > 0;
+    // A conduit (`fixed`) is held for good.
+    const held = m.frozen > 0 || !!T.fixed;
+    const clearLine = los(s, m.x, m.y, H.x, H.y);
+    // A tile a monster may land on, or be planted on.
+    const open = (x, y) => !wall(s, x, y) && !monAt(s, x, y) && !iceAt(s, x, y) && !(x === H.x && y === H.y)
+      && !(s.captive && s.captive.x === x && s.captive.y === y) && !(s.merchant && s.merchant.x === x && s.merchant.y === y);
     // Walled out (Frozen Field): with no step nearer, it hacks at the block
     // nearest you instead of standing still. One blow a turn, however fast
     // it is: a goblin (speed 2) took a 2-blow block in one turn, and six of
@@ -2013,7 +2037,7 @@
       else if (seesMon(s, m)) ev.push({ t: 'muted', msg: `${name} hacks at the ice.` });
     };
     // Cooldowns, counted in the monster's own actions.
-    for (const c of ['wardT', 'chargeT', 'breathT']) if (m[c] > 0) m[c]--;
+    for (const c of ['wardT', 'chargeT', 'breathT', 'leapT', 'gustT', 'plantT']) if (m[c] > 0) m[c]--;
     // The frost shaman's ward: the awake monster nearest you, within its
     // reach and sight, not already iced, wrapped in ice.
     if (T.ward && !(m.wardT > 0)) {
@@ -2035,7 +2059,51 @@
         return;
       }
       if (m.ablazeT > 0) m.ablazeT--;
-      if (!near) { ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color }); hit(m.dmg, 'hurls fire at'); return; }
+      if (!near) { ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color }); hit(Math.round(m.dmg * (T.throwX || 1)), T.element === 'fire' ? 'hurls fire at' : 'hurls a boulder at'); return; }
+    }
+    // A leap to the free tile at your side nearest it, over whatever stands
+    // between: only walls stop it (no line, no leap).
+    if (T.leap && !held && !near && !(m.leapT > 0) && euclid(m, H) <= T.leap.range + 0.5 && clearLine) {
+      const to = N8.map(([dx, dy]) => ({ x: H.x + dx, y: H.y + dy })).filter((p) => open(p.x, p.y)).sort((a, b) => euclid(a, m) - euclid(b, m))[0];
+      if (to) {
+        ev.push({ t: 'bolt', from: [m.x, m.y], to: [to.x, to.y], color: T.color });
+        m.x = to.x; m.y = to.y; m.leapT = T.leap.every;
+        ev.push({ t: 'warn', msg: `The ${T.name} leaps to your side!` });
+        if (T.leap.strikes) hit(m.dmg, 'lands on');
+        return;
+      }
+    }
+    // The Tempest plants a conduit: three to five tiles from you, in clear
+    // sight of you. The leap comes first when both are ready: a conduit
+    // planted from afar would give away the blow he lands with.
+    if (T.plants && !(m.plantT > 0) && clearLine && euclid(m, H) <= T.leap.range + 0.5 && s.mons.filter((o) => o.planted === m.id).length < T.plants.max) {
+      const at = [];
+      for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) {
+        const x = H.x + dx, y = H.y + dy, r = euclid({ x, y }, H);
+        if (r >= 3 && r <= 5.5 && open(x, y) && los(s, x, y, H.x, H.y) && !(s.portal && s.portal[0] === x && s.portal[1] === y)) at.push([x, y]);
+      }
+      if (at.length) {
+        const [x, y] = at[Math.floor(s.rand() * at.length)], o = mon(T.plants.k, x, y, s.depth);
+        Object.assign(o, { awake: true, fresh: true, xp: 0, gold: 0, planted: m.id });
+        s.mons.push(o); m.plantT = T.plants.every;
+        ev.push({ t: 'bolt', from: [m.x, m.y], to: [x, y], color: MT(o).color }, { t: 'warn', msg: `${name} drives a conduit into the ground: break it, or get out of its sight!` });
+        return;
+      }
+    }
+    // The gale witch's gust: a shot that drags you towards her, along the
+    // line between you, until something is in the way or you are beside her.
+    if (T.gust && !near && !(m.gustT > 0) && euclid(m, H) <= T.range + 0.5 && clearLine) {
+      m.gustT = T.gust.every; m.shot = true;
+      ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color });
+      if (hit(m.dmg, 'buffets') && H.hp > 0) {
+        let k = 0;
+        for (const [x, y] of line(H.x, H.y, m.x, m.y).slice(1, -1)) {
+          if (k >= T.gust.pull || !open(x, y)) break;
+          H.x = x; H.y = y; k++;
+        }
+        if (k) { ev.push({ t: 'bad', msg: `The gust drags you ${k} tile${k > 1 ? 's' : ''} towards ${seesMon(s, m) ? 'her' : 'it'}.` }); view(s); }
+      }
+      return;
     }
     // The magma crawler, after a bite: to another tile at your side, one not
     // burning yet if it can.
@@ -2050,7 +2118,7 @@
     if (T.breath && !(m.breathT > 0) && euclid(m, H) <= T.breath.range + 0.5 && los(s, m.x, m.y, H.x, H.y)) {
       m.breathT = T.breath.every;
       ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color });
-      hit(Math.round(m.dmg * T.breath.x), `breathes ${T.element === 'cold' ? 'frost' : T.element || 'fire'} on`);
+      hit(Math.round(m.dmg * T.breath.x), `breathes ${{ cold: 'frost', storm: 'lightning' }[T.element] || 'fire'} on`);
       return;
     }
     // The mammoth's charge: in a straight line, 2 to range tiles off, the
@@ -2076,13 +2144,14 @@
     }
     if (T.ai === 'ranged') {
       // Archers keep their distance: too close, they back off if they can.
-      if (near) { if (held || !step(s, m, d, (v, bv) => v > bv)) hit(Math.ceil(m.dmg / 2), 'claws'); return; }
+      // (A conduit has nowhere to go, and strikes as hard at your side.)
+      if (near && !T.fixed) { if (held || !step(s, m, d, (v, bv) => v > bv)) hit(Math.ceil(m.dmg / 2), 'claws'); return; }
       // The fire imp: a shot, then a step away from one who is close.
       if (T.skirmish && m.shot && !held && euclid(m, H) <= T.skirmish + 0.5 && step(s, m, d, (v, bv) => v > bv)) { m.shot = false; return; }
       if (euclid(m, H) <= T.range + 0.5 && los(s, m.x, m.y, H.x, H.y)) {
         m.shot = true;
-        ev.push({ t: 'arrow', from: [m.x, m.y], to: [H.x, H.y] });
-        hit(m.dmg, 'shoots');
+        ev.push(T.fixed ? { t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color } : { t: 'arrow', from: [m.x, m.y], to: [H.x, H.y] });
+        hit(m.dmg, T.fixed ? 'strikes' : 'shoots');
         return;
       }
       if (!held && !step(s, m, d, (v, bv) => v < bv)) smash();
@@ -2155,7 +2224,7 @@
   }
 
   const R = {
-    packOf, placePack, heirlooms, heirPrice, RANK, DG,
+    packOf, placePack, heirlooms, heirPrice, RANK, DG, tooFar,
     packRun, unpackRun, saveFile, readSaveFile, rng, line, los, wall, monAt, dist, euclid, cheb, sees, SPELLS, spell, grow, shrink, costCap, capOf, flight,
     setUps, upLv, upPrice, learnX, keepShare, lastX, coneTiles, heartOf, thriftOf, heatOf, burnLeft, iceShards, armsOf, frostAura,
     hitsFor, earned, byHits, fitMastery, costOf, placedIn, freePoints, nextAt, inherit, kit, armourK, armourCut, afterArmour, castCost, priceOf, buy,

@@ -1,5 +1,27 @@
 # Descendant: what changed
 
+## 1.5 (22 December)
+
+**A new dungeon: the Thunder Cliffs**
+- The valley's walls, depths 35 to 45, beside the Frozen Vale and the
+  Cinder Fields. The Loremaster sends you, once he is home. That makes all
+  three ends of the valley: go to them in any order.
+- Storm hits go through **half your armour**. Storm resistance is what
+  stops them.
+- Seven new monsters, and few of them will let you keep your distance:
+  they swarm, leap to your side, or drag you out of your doorway.
+- **Conduits** never move, but strike anything they can see within 8
+  tiles. A dotted line shows which ones have you. Step out of sight.
+- The **Tempest** at the bottom. He leaps to you and strikes as he lands,
+  then needs a moment before he can leap again. He drops storm resistance
+  or storm Pierce every time.
+
+**Wisdom**
+- **Wisdom on gear** is worth more the deeper you find it: about 8 on depth
+  35, up from 4. Gear you already own is raised to match. Clarity (mana a
+  turn) still wins in long fights; Wisdom now wins in short ones.
+- Wisdom on an item says how much mana it gives.
+
 ## 1.4 (22 December)
 
 **A new dungeon: the Cinder Fields**

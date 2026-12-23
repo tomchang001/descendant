@@ -1134,6 +1134,14 @@
       cx.fillStyle = 'rgba(160,220,255,.06)'; cx.strokeStyle = 'rgba(160,220,255,.45)'; cx.setLineDash([3, 3]);
       cx.beginPath(); cx.arc(C(m.x), C(m.y), (A.radius + 0.5) * T, 0, 7); cx.fill(); cx.stroke(); cx.setLineDash([]);
     }
+    // A conduit that can strike you is wired to you by a thin line: which
+    // ones have you, and, gone when you step behind something, which do not.
+    for (const m of seenMons) {
+      const t = R.MT(m);
+      if (!t.fixed || !m.awake || R.tooFar(s, m) || !R.los(s, m.x, m.y, H.x, H.y)) continue;
+      cx.strokeStyle = t.color + 'aa'; cx.setLineDash([3, 4]);
+      cx.beginPath(); cx.moveTo(C(m.x), C(m.y)); cx.lineTo(C(H.x), C(H.y)); cx.stroke(); cx.setLineDash([]);
+    }
     // What a click on the hovered tile would do.
     let marked = [];
     const onHero = hover && hover.x === H.x && hover.y === H.y;
@@ -1508,17 +1516,20 @@
     // Tags (test 10): what the monster makes of each school, said plainly.
     // The words are guide.js's, shared with the bestiary.
     const col = (c) => `<b style="color:${B.schools[c].color}">${B.schools[c].name.toLowerCase()}</b>`, tags = GUIDE.tags(t);
+    // Its leap, if it has one: when the next may come is what a Blink is
+    // timed by.
+    const leapIn = t.leap && m.awake ? ` <span style="color:${t.color}">${m.leapT > 1 ? `Leaps again in ${m.leapT} of its actions.` : 'Ready to leap.'}</span>` : '';
     if (m.guard) tags.unshift(`guards ${m.guard}'s pack: half again as hardy, twice the experience`);
     if (m.escort) tags.unshift('the boss\'s escort: half again as hardy, twice the experience');
     if (t.boss) tags.unshift('boss: its death opens the way out');
     if (m.elite) { const E = B.elites; tags.unshift(`<b style="color:${E.color}">elite</b>, ${E.traits[m.elite].name.toLowerCase()} (${E.traits[m.elite].text}): x${E.hp} health, x${E.dmg} its hit, x${E.xp} experience and gold, and it always drops an item`); }
     const kind = GUIDE.kindLine(t);
     const short = [m.elite ? `<b style="color:${B.elites.color}">elite</b>` : null, t.element ? col(t.element) : null, R.armourOf(m) ? `armour ${Math.round(R.armourOf(m) * 100)}%` : null].filter(Boolean).join(' · ');
-    if (compact) return `<div class="row small"><b style="color:#8fa8ff">${t.name}</b><span>${m.hp} / ${m.max}</span></div>${bar(m.hp, m.max, '#e05a4a')}<div class="small">${short ? short + ' · ' : ''}${states}</div>`;
+    if (compact) return `<div class="row small"><b style="color:#8fa8ff">${t.name}</b><span>${m.hp} / ${m.max}</span></div>${bar(m.hp, m.max, '#e05a4a')}<div class="small">${short ? short + ' · ' : ''}${states}${leapIn}</div>`;
     return `<h3>${t.name} <span class="muted small">${kind}</span></h3>${bar(m.hp, m.max, '#e05a4a')}<div class="row"><span>Health</span><span>${m.hp} / ${m.max}</span></div>
       <div class="muted">Hits for ${m.dmg}${t.ai === 'ranged' ? `, from up to ${t.range} tiles` : ''}. ${GUIDE.pace(t)} Notices you within ${!m.awake && R.noticeOf(m, H) !== t.detect ? `${R.noticeOf(m, H)} (${m.hazed ? 'lost you in the mist' : 'you are stalking'}; ${t.detect} otherwise)` : t.detect}.${castable().includes('exploit') && R.weaknesses(m).length ? ` <span style="color:${B.spells.exploit.color}">Weak: ${R.weaknesses(m).join(', ')}.</span>` : ''} Worth ${m.xp} experience.</div>
       ${tags.length ? `<div class="small">${tags.map((x) => x[0].toUpperCase() + x.slice(1)).join('. ')}.</div>` : ''}
-      <div>${states}</div>`;
+      <div>${states}${leapIn}</div>`;
   }
 
   // ---- items (test 12) ----
@@ -1526,7 +1537,9 @@
   const pct = (v) => Math.round(v * 100) + '%';
   const MOD = [
     ['armour', (v) => `Armour ${v}`], ['flat', (v) => `Blocks ${v} of every hit`], ['melee', (v) => `Staff +${v} damage`], ['mp', (v) => `+${v} mana`],
-    ...B.stats.order.map((k) => [k, (v) => `+${v} ${B.stats.names[k]}`]),
+    // Wisdom says its mana: it is all Wisdom does, and beside an orb's
+    // "+24 mana" a bare "+4 Wisdom" can't be compared.
+    ...B.stats.order.map((k) => [k, (v) => `+${v} ${B.stats.names[k]}${k === 'wis' ? ` (${v * B.stats.per.wis.mp} mana)` : ''}`]),
     ['haste', (v) => `+${v} Haste (speed)`],
     ...B.schools.order.map((c) => [c + 'X', (v) => `+${pct(v)} ${B.schools[c].name.toLowerCase()} spell damage`]),
     ['meleeX', (v) => `+${pct(v)} weapon damage`],
@@ -1720,7 +1733,7 @@
       for (const [dp, who] of Object.entries(D.captives || {})) if (who === 'smith') q.push({ done: rescued('smith'), name: 'Free the Blacksmith', what: `The ${D.name} hold him on depth ${dp}, forging their blades. Reach him.`,
         reward: `Five more heirloom places, bought with experience (${B.items.heirloom.smith.join(', ')}), and his forge in town: reforge an affix of a rare or an epic, and break epics into the ingots it takes.` });
       const he = D.boss.k === 'rimeQueen' ? 'she' : 'he', El = D.bossDrop && B.schools[D.bossDrop].name.toLowerCase();
-      q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.throws ? `${he[0].toUpperCase() + he.slice(1)} hurls fire as far as ${bossT.throws} tiles, so running won't help: use walls; ` : bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${he} does not wait alone.`,
+      q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.throws ? `${he[0].toUpperCase() + he.slice(1)} hurls fire as far as ${bossT.throws} tiles, so running won't help: use walls; ` : bossT.leap ? `${he[0].toUpperCase() + he.slice(1)} leaps to you from ${bossT.leap.range} tiles away and strikes as he lands, so distance won't help for long; ` : bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${he} does not wait alone.`,
         reward: D.prize ? `${S ? S.book : 'A book'}: a taboo school, sold nowhere. The way out opens where he falls.` : D.frees === 'loremaster' ? 'The Loremaster, freed: books, and what your line was never told. The way out opens where he falls.'
           : D.bossDrop ? `Every time ${he} falls, a piece against the ${El}: ${El} resistance on a rare, or ${El} Pierce on an epic. The way out opens where ${he} falls.` : `The way out opens where ${he} falls.` });
     }

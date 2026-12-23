@@ -151,7 +151,7 @@
         `<b>A second book for every school</b>, three new spells each: at the bottom of the Merchant page, ${num(S.tier2Price)} gold. Like the first books, it is learned for good.`,
         '<b>One hero has to carry all that gold.</b> A death leaves only part of it in the pack, and retiring loses it all. Once you have enough, go and buy.',
         `<b>His teaching</b> is at the bottom of the Stats page, for experience, from ${num(B.lineUps.prices[0])}. It is your line's for good.`,
-        `<b>Two new dungeons</b>, the ${B.dungeons.vale.name} and the ${B.dungeons.cinder.name}: the Dungeons page. They are equally deep, so start with either.`),
+        `<b>Three new dungeons</b>, the ${B.dungeons.vale.name}, the ${B.dungeons.cinder.name} and the ${B.dungeons.cliffs.name}: the Dungeons page. They are equally deep, so start with any of them.`),
       first: 'Buy the second book of the school you use most.',
       more: () => `<h3>What he teaches</h3>${table([
         [`<b>${B.lineUps.learn.name}</b>`, `Spells earn points faster: up to ${pct(B.lineUps.learn.per * B.lineUps.prices.length)} faster`],
@@ -162,7 +162,10 @@
         'Look for cold resistance on your gear, and take a school that isn\'t Cold.')}<h3>Before the ${B.dungeons.cinder.name}</h3>${ul(
         'Almost everything there is made of fire: fire spells do half damage to it, and its hits set you burning.',
         'Burning ground hurts for as long as you stand on it. Step off.',
-        'Look for fire resistance on your gear, and take a school that isn\'t Fire.')}`,
+        'Look for fire resistance on your gear, and take a school that isn\'t Fire.')}<h3>Before the ${B.dungeons.cliffs.name}</h3>${ul(
+        `Almost everything there is made of storm: storm spells do half damage to it, and its hits go through ${B.elements.bare.storm === 0.5 ? 'half' : pct(1 - B.elements.bare.storm)} of your armour.`,
+        'You won\'t keep your distance for long. Take something for a monster that is already beside you.',
+        'Look for storm resistance on your gear, and take a school that isn\'t Storm.')}`,
     },
   ];
 
@@ -177,8 +180,13 @@
     t.armour ? `armour ${pct(t.armour)}: ${low('arcane')} and staff hits lose that share (Lance half of it, Exploit none)` : null,
     t.chills ? `its ${t.ai === 'ranged' ? 'bolt' : 'bite'} chills you (half speed, ${t.chills} moves)` : null,
     t.sears ? `its hits burn you: ${pct(B.elements.sear.share)} of the hit again over ${B.elements.sear.turns} turns, less your fire resistance (only the biggest burn counts)` : null,
-    t.throws ? `hurls fire just as hard from up to ${t.throws} tiles: get out of its sight, not out of its reach` : null,
-    t.glows ? 'glows: you see it in the dark, down any clear line' : null,
+    t.element && B.elements.bare[t.element] != null ? `its hits go through ${pct(1 - B.elements.bare[t.element])} of your armour` : null,
+    t.throws ? `hurls ${t.element === 'fire' ? 'fire' : 'boulders'} ${t.throwX ? `at ${pct(t.throwX)} of its hit` : 'just as hard'} from up to ${t.throws} tiles: get out of its sight, not out of its reach` : null,
+    t.fixed ? `strikes anything it sees within ${t.range} tiles: break the line, or get to it` : null,
+    t.leap ? `leaps to your side from up to ${t.leap.range} tiles when it sees you${t.leap.strikes ? ', striking as it lands' : ''}, at most every ${t.leap.every} of its actions` : null,
+    t.plants ? `every ${t.plants.every} of its actions, plants a conduit near you, ${t.plants.max} standing at most; they pay nothing, and go dark when it dies` : null,
+    t.gust ? `every ${t.gust.every} of its actions, its shot drags you ${t.gust.pull} tiles towards it` : null,
+    t.glows ? `glows${t.glows === 'awake' ? ' once awake' : ''}: you see it in the dark, down any clear line` : null,
     t.ablaze ? `every ${t.ablaze.every}th attack instead sets the ground around you burning for ${t.ablaze.turns} turns` : null,
     t.burst ? `bursts when it dies: x${t.burst.x} its hit on you if you are beside it, and ${pct(t.burst.share)} of its health in damage to every monster that is` : null,
     t.trail ? 'leaves burning ground where it has been, and circles you as it bites' : null,
@@ -187,12 +195,12 @@
     t.aura ? `its cold chills you within ${t.aura.radius} tiles of it, while it sees you (half speed)` : null,
     t.ward ? `every ${t.ward.every} of its actions, wraps the monster nearest you within ${t.ward.range} tiles of it in ice that takes the next ${pct(t.ward.share)} of its health in damage` : null,
     t.charge ? `charges along a row, column or diagonal from 2-${t.charge.range} tiles: x${t.charge.x} its hit, and you are thrown back ${t.charge.push}; then not for ${t.charge.every} of its actions` : null,
-    t.breath ? `breathes ${t.element === 'cold' ? 'frost' : t.element} within ${t.breath.range} tiles every ${t.breath.every} of its actions: x${t.breath.x} its hit` : null,
+    t.breath ? `breathes ${{ cold: 'frost', storm: 'lightning' }[t.element] || t.element} within ${t.breath.range} tiles every ${t.breath.every} of its actions: x${t.breath.x} its hit` : null,
     t.split ? `splits into ${t.split} of its kind when it dies` : null,
     t.pack ? `hunts in packs of ${t.pack[0]}–${t.pack[1]}` : null,
     t.drain ? `every hit that lands also drains ${t.drain} of your mana` : null,
   ].filter(Boolean);
-  const pace = (t) => t.speed > 1 ? `Fast: ${t.speed} moves a turn.` : t.speed <= 0.5 ? 'Slow: moves every other turn.' : t.speed < 1 ? `Slowish: ${Math.round(t.speed * 4)} moves in 4 turns.` : 'One move a turn.';
+  const pace = (t) => t.fixed ? 'Never moves, and acts once a turn.' : t.speed > 1 ? `Fast: ${t.speed} moves a turn.` : t.speed <= 0.5 ? 'Slow: moves every other turn.' : t.speed < 1 ? `Slowish: ${Math.round(t.speed * 4)} moves in 4 turns.` : 'One move a turn.';
   const kindLine = (t) => [`${t.family} family`, t.living ? 'living' : 'not living', t.heavy ? 'heavy' : null].filter(Boolean).join(' · ');
 
   // [what you see on meeting it, how to fight it once you know it]. Words
@@ -230,6 +238,14 @@
     obsidianBrute: ['Black glass, all the way through.', 'The one thing here that isn\'t fire: fire works on it, and armour, not resistance, is what helps you. Slow enough to walk away from.'],
     fireWhelp: ['The frost whelp\'s cousin, with a worse temper.', 'Everything does a little less to it. Stay further off than its breath reaches.'],
     cinderKing: ['He has not moved. He doesn\'t have to.', 'You can\'t outrun what he throws. Use walls and corners, and step off burning ground at once. Bring fire resistance.'],
+    sparkBat: ['A crackle in the dark, then five of them.', 'Nothing outruns them and no single bite matters much. Put your back in a corridor and hit them all at once.'],
+    conduit: ['A spike of metal somebody left standing in the rock. It hums when you come near.', 'It will never come to you, so step out of its line and it can do nothing. Go round it, or rush it from a corner.'],
+    stormElemental: ['It is over there. Then it isn\'t.', 'Running only gives it room to leap. Let it land and hit it there, or stay where it can\'t see you.'],
+    galeWitch: ['She points, and the wind takes you by the collar.', 'Her gust pulls you out of doorways and into her friends. Kill her first, or fight from round a corner.'],
+    galvanicGolem: ['Something wound it up a long time ago.', 'As slow as the others of its kind, and as hard to dent. Fire and cold hit it in full, and Shadow ignores its armour.'],
+    cliffGiant: ['It picks up a rock, and looks at you, and weighs it.', 'The one thing here with no storm in it: lightning hurts it in full, and your armour works. Get out of its sight, not just away.'],
+    stormWhelp: ['The clever one of the three.', 'Everything does a little less to it. Its breath goes through armour, so stay further off than it reaches.'],
+    tempest: ['The storm has a middle, and the middle has noticed you.', 'Distance won\'t save you: he leaps. Move away just after he lands, not before, and break his conduits when they stand together with him.'],
   };
   // How many kills make a kind's page whole, and whether it is. An entry is
   // { n: kills, old }: old, a kind from a dungeon conquered before kills

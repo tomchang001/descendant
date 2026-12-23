@@ -4,7 +4,7 @@
   const BAL = {
     // The version players quote in a report: the CHANGELOG's heading for it.
     // Shown on the sheet's menu and written into exported saves.
-    version: '1.4',
+    version: '1.5',
 
     // A dungeon level: rooms joined by corridors, on a grid this size. It is
     // also the size of the view: a dungeon with a bigger `level` of its own
@@ -112,7 +112,7 @@
     //   weights: [up to depth, kinds by weight], the last repeating below.
     //   blurb, done: the Dungeons page's copy, before and after conquest.
     dungeons: {
-      order: ['trial', 'abyss', 'warrens', 'vale', 'cinder'],
+      order: ['trial', 'abyss', 'warrens', 'vale', 'cinder', 'cliffs'],
       trial: {
         name: 'Trial of Beginners', theme: 'mixed', top: 1, bottom: 5, merchant: [3], waypoints: [], end: 'captive', itemsPerFloor: 1, elites: false,
         blurb: 'Where new adventurers learn what their spells are for. They say a merchant went down to trade and never came back up.',
@@ -236,6 +236,30 @@
           [45, { cinderHound: 2, fireImp: 1.5, flameWisp: 1.5, magmaCrawler: 1.5, slagBeetle: 1, obsidianBrute: 0.8, fireWhelp: 0.5 }],
         ],
         boss: { k: 'cinderKing', escort: 'flameWisp', n: [3, 4] }, bossDrop: 'fire',
+      },
+      // The Valley's storm area (2026-12-22), the third beside the Vale and
+      // the Cinder Fields: the same depths, floors, density and door. Name a
+      // working one. Its question: what do you do when you can't keep your
+      // distance? Bats outrun you, elementals leap, witches drag you out of
+      // your doorway, and conduits reach further than you do. Every monster
+      // is storm but the cliff giant, the storm mage's full-strength target.
+      // Escort: spark bats. Conduits were the first idea, but three or four
+      // beside the two he plants would be 150 a turn from things that
+      // outrange every spell, before he has done anything.
+      cliffs: {
+        name: 'Thunder Cliffs', theme: 'storm', top: 35, bottom: 45, after: 'warrens', giver: 'loremaster', merchant: [], waypoints: [40], itemsPerFloor: 3,
+        blurb: 'The valley\'s walls, where the storm has stood for years without moving on. It has got into the rock, and into what lives there.',
+        quest: 'The Loremaster: "The storm on the cliffs does not drift, because something holds it there. Your armour will not save you from lightning, and you will not keep it at arm\'s length."',
+        done: 'The Tempest is spent. Over the cliffs, for the first time in years, the sky is moving.',
+        level: { w: 88, h: 56, rooms: [16, 22], roomW: [6, 14], roomH: [4, 9], monsters: 2.5 },
+        // Bats, conduits, elementals and witches from the door; golems and
+        // giants from 38, the storm whelp from 42.
+        weights: [
+          [37, { sparkBat: 1.8, conduit: 1.5, stormElemental: 1.7, galeWitch: 1.2 }],
+          [41, { sparkBat: 1.6, conduit: 1.5, stormElemental: 1.7, galeWitch: 1.2, galvanicGolem: 0.5, cliffGiant: 0.5 }],
+          [45, { sparkBat: 1.4, conduit: 1.5, stormElemental: 1.7, galeWitch: 1.4, galvanicGolem: 0.7, cliffGiant: 0.6, stormWhelp: 0.5 }],
+        ],
+        boss: { k: 'tempest', escort: 'sparkBat', n: [3, 4] }, bossDrop: 'storm',
       },
     },
 
@@ -406,9 +430,14 @@
         str: { name: 'of Strength', mod: 'str', base: 1, per: 0.4, step: 1 },
         con: { name: 'of Constitution', mod: 'con', base: 1, per: 0.4, step: 1 },
         int: { name: 'of Intellect', mod: 'int', base: 1, per: 0.4, step: 1 },
-        // Wisdom grows 0.1 a depth, not 0.4: spell costs are fixed, so a
+        // Wisdom grows 0.2 a depth, not 0.4: spell costs barely grow, so a
         // pool that grew as fast as damage made mana free (see stats.per).
-        wis: { name: 'of Wisdom', mod: 'wis', base: 1, per: 0.1, step: 1 },
+        // It was 0.1 until 2026-12-22, set when a point gave regen too; with
+        // that gone Clarity beat it in any fight past 4 turns on depth 15, 7
+        // on 35 (Tom: "a complete overlap, with Wisdom being weaker"). Now
+        // it is 6 and 12: Wisdom for short heavy fights, Clarity for long
+        // ones. At 0.4 a depth-35 caster casts Flame Fan 12 turns for free.
+        wis: { name: 'of Wisdom', mod: 'wis', base: 1, per: 0.2, step: 1 },
         // Dexterity and Haste grow with depth as attributes do: what they
         // give is on a curve (stats.curves), so a deeper piece is always
         // better, by less each time. (Dexterity was a flat +2 for a day,
@@ -1327,7 +1356,15 @@
     // the Cinder Fields would simply be 30% harder, a pack's most of all.
     // Kept to one, a pack is about what it was and the big hits are the
     // ones to avoid. A hit dodged or wholly soaked by ice burns nothing.
-    elements: { own: 0.5, split: 0.5, types: ['fire', 'cold', 'storm'], sear: { share: 0.3, turns: 3 } },
+    // bare (2026-12-22): the share of your armour's cut that the physical
+    // half of an element's hit meets. Lightning finds the metal: half. It is
+    // storm's answer to fire's burn and cold's chill, and it stays a
+    // question of gear, not a stun (losing your turn is kept off monsters).
+    // The reference hero (50% cut) takes 88 / 63 / 51% of a storm hit at
+    // 0 / 50 / 75% resistance; cold 76 / 51 / 39, fire with its burn
+    // 106 / 66 / 46. The old draft ignored armour altogether, from before
+    // hits were split: that would be 100 / 75 / 63.
+    elements: { own: 0.5, split: 0.5, types: ['fire', 'cold', 'storm'], sear: { share: 0.3, turns: 3 }, bare: { storm: 0.5 } },
     // The bestiary (2026-12-22): kills of a kind before its page is whole.
     // Few, and nothing is paid for them: it is there to be read, and a
     // reward for filling it in would make it a grind.
@@ -1491,6 +1528,43 @@
       // to a player who values it with Int and Con). A weaker fist (75) was
       // drafted, so closing in would pay; it made him harmless to Shadow.
       cinderKing: { name: 'Cinder King', ch: 'K', color: '#ff6030', hp: 938, dmg: 26.5, speed: 0.75, detect: 6, ai: 'melee', xp: 280, gold: 158, family: 'elemental', living: false, heavy: true, boss: true, armour: 0.2, element: 'fire', sears: true, glows: true, throws: 10, ablaze: { every: 4, radius: 1, turns: 5, x: 0.2 } },
+      // ---- the Thunder Cliffs (2026-12-22): the Vale's sizes, all storm
+      // but the cliff giant. Storm hits meet half your armour
+      // (elements.bare). ----
+      // The spark bat: no bite worth fearing and no outrunning it. A swarm
+      // is about a jackal pack's health and damage in more, smaller pieces.
+      sparkBat: { name: 'Spark bat', ch: 'v', color: '#f0e070', hp: 36, dmg: 2.4, speed: 3, detect: 6, ai: 'melee', xp: 8, gold: 4, family: 'bat', living: true, pack: [4, 5], element: 'storm' },
+      // The conduit never moves (`fixed`: no step, no push) and strikes
+      // whatever it sees within `range`, which is past nearly every spell.
+      // Awake it glows, so what strikes you from the dark can be found.
+      conduit: { name: 'Conduit', ch: 'I', color: '#c8c0ff', hp: 70, dmg: 5, speed: 1, detect: 7, ai: 'ranged', range: 8, xp: 18, gold: 13, family: 'elemental', living: false, element: 'storm', fixed: true, glows: 'awake' },
+      // The storm elemental leaps to your side from `leap.range`, then not
+      // for `leap.every` of its actions. It does not strike as it lands:
+      // you get one move to answer it.
+      stormElemental: { name: 'Storm elemental', ch: 'E', color: '#a8c0ff', hp: 88, dmg: 7, speed: 1, detect: 6, ai: 'melee', xp: 25, gold: 16, family: 'elemental', living: false, element: 'storm', leap: { range: 6, every: 3 } },
+      // The gale witch: the shaman's body. Every `gust.every` actions her
+      // shot drags you `gust.pull` tiles towards her: out of the doorway,
+      // into the room.
+      galeWitch: { name: 'Gale witch', ch: 'h', color: '#b0e8d8', hp: 53, dmg: 4, speed: 1, detect: 6, ai: 'ranged', range: 6, xp: 21, gold: 14, family: 'hag', living: true, element: 'storm', gust: { every: 3, pull: 2 } },
+      // The galvanic golem: the ice golem's twin.
+      galvanicGolem: { name: 'Galvanic golem', ch: 'G', color: '#d8d070', hp: 289, dmg: 16, speed: 0.5, detect: 4, ai: 'melee', xp: 88, gold: 47, family: 'elemental', living: false, heavy: true, drop: 0.5, armour: 0.35, element: 'storm' },
+      // The cliff giant: no element, so armour meets all of its hit. Slow
+      // enough to outrun, like every heavy, but it throws within `throws`
+      // tiles for `throwX` of its hit, so outrunning means out of sight.
+      cliffGiant: { name: 'Cliff giant', ch: 'C', color: '#c0b098', hp: 289, dmg: 16, speed: 0.5, detect: 4, ai: 'melee', xp: 88, gold: 47, family: 'giant', living: true, heavy: true, drop: 0.5, armour: 0.3, throws: 5, throwX: 0.6 },
+      // The storm whelp: the third of the whelps.
+      stormWhelp: { name: 'Storm whelp', ch: 'd', color: '#c0b8ff', hp: 240, dmg: 12, speed: 1, detect: 6, ai: 'melee', xp: 80, gold: 60, family: 'dragon', living: true, drop: 0.6, armour: 0.3, element: 'storm', res: { fire: 0.25, cold: 0.25 }, breath: { every: 3, range: 4, x: 1.5 } },
+      // The Tempest: the boss who comes to you. The Queen's health and
+      // armour, your speed, and a leap to your side from `leap.range` that
+      // strikes as it lands. A leap that only closed the gap was drafted:
+      // Blink out the moment it lands and he never touched you at all, for
+      // ever (scratch simulation, 2026-12-22). Every `plants.every` actions
+      // he spends one on a conduit near you, `plants.max` standing at most;
+      // they pay nothing and go dark when he dies. A wall hides you from
+      // them, not from him. The hit is 80 on 45 (the King 120, the Queen
+      // 149): he acts every turn where they act three in four, his always
+      // finds you, and half your armour does nothing.
+      tempest: { name: 'Tempest', ch: 'T', color: '#d8d0ff', hp: 938, dmg: 17.7, speed: 1, detect: 6, ai: 'melee', xp: 280, gold: 158, family: 'elemental', living: false, heavy: true, boss: true, armour: 0.2, element: 'storm', glows: true, leap: { range: 8, every: 3, strikes: true }, plants: { k: 'conduit', every: 5, max: 2 } },
       magister: { name: 'Hollow Magister', ch: 'Ω', color: '#c890ff', hp: 560, dmg: 28, speed: 0.75, detect: 6, ai: 'melee', xp: 80, gold: 60, family: 'undead', living: false, heavy: true, boss: true, armour: 0.3 },
     },
   };
