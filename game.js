@@ -10,6 +10,9 @@
 // back out), the merchant, help (Esc).
 (function () {
   const B = BAL, R = RULES, T = 22;
+  // The tab's title carries the version, from the one place it is kept: a
+  // title typed by hand said "test 14" until 1.2 was live (Tom, 2026-12-22).
+  document.title = `Descendant ${B.version}`;
   const cv = document.getElementById('cv'), cx = cv.getContext('2d');
   cv.width = B.level.w * T; cv.height = B.level.h * T;
   const $ = (id) => document.getElementById(id);
