@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Descendant — test 14: the second dungeon</title>
+<style>
+  body { margin: 0; background: #111318; color: #d8dae0; font: 14px/1.4 system-ui, sans-serif; }
+  #wrap { display: flex; gap: 14px; padding: 14px; align-items: stretch; }
+  #left { display: flex; flex-direction: column; gap: 8px; }
+  #stage { position: relative; }
+  canvas { display: block; background: #000; image-rendering: pixelated; cursor: crosshair; border: 1px solid #2a2d38; }
+  #log { width: 360px; background: #1a1d25; border: 1px solid #2a2d38; border-radius: 6px; padding: 10px; overflow-y: auto; height: calc(100vh - 50px); max-height: 760px; box-sizing: border-box; }
+  #log div { margin: 1px 0; }
+  .muted { color: #7c8294; } .small { font-size: 12px; }
+  .t-good { color: #8fd18f; } .t-bad { color: #e88a7a; } .t-warn { color: #e8c46a; } .t-tip { color: #7cc8e0; } .t-hit { color: #b6c4ff; }
+  button { background: #2c3242; color: #d8dae0; border: 1px solid #3c4458; border-radius: 4px; padding: 3px 8px; cursor: pointer; font: inherit; }
+  button:disabled { opacity: .4; cursor: default; }
+  button:not(:disabled):not(.off):hover { background: #38405a; }
+  button.off { opacity: .4; cursor: default; }
+  kbd { background: #2a2d38; border-radius: 3px; padding: 0 4px; font-size: 12px; }
+  h2 { margin: 0 0 4px; font-size: 18px; }
+  h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #8a90a2; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 3px 0; }
+  .lbl { width: 92px; flex: none; }
+  /* A row with a +/- preview never reflows: its value cell takes the
+     space left and clips, so "now -> after" cannot wrap the row and slide
+     the + out from under the mouse (Tom: the preview flickered on and off
+     as the + moved away and back). */
+  .row > span:has([data-pv]), .row > span[data-pv] { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row > span:has(> .pm) { flex: none; white-space: nowrap; }
+  /* While a preview shows, the level tail steps aside and the value may
+     wrap to a second line, the row's top line staying put (flex-start):
+     a wrap grows the row downward, so the + under the mouse never moves.
+     Clipping alone cut the new value itself off ("2 tiles (20 around
+     you) -> 3 tiles (36 ..."), which is the one thing the preview is for. */
+  .row.pv-on { align-items: flex-start; }
+  .row.pv-on > span:has([data-pv]), .row.pv-on > span[data-pv] { white-space: normal; }
+  .row.pv-on [data-pv] ~ .muted { display: none; }
+  .num { display: inline-block; width: 22px; text-align: center; }
+  .pm { padding: 0 7px; margin-left: 2px; }
+  .bar { height: 10px; background: #2a2d38; border-radius: 3px; overflow: hidden; margin: 2px 0 6px; }
+  .bar > div { height: 100%; }
+  /* On the map */
+  .over { position: absolute; background: rgba(16,18,24,.82); border: 1px solid #2a2d38; border-radius: 6px; padding: 6px 10px; pointer-events: none; }
+  .over button, #who button { pointer-events: auto; }
+  .over { transition: opacity .15s; }
+  .over.under { opacity: .18; }
+  #who { top: 8px; left: 8px; pointer-events: auto; }
+  #who .badge { margin-left: 8px; background: #3a5a32; border-color: #5a8a4a; animation: pulse 1.6s infinite; }
+  #who .icon { margin-left: 8px; padding: 0 8px; border-radius: 50%; }
+  #targetCard { top: 46px; left: 8px; width: 190px; padding: 4px 8px; }
+  #targetCard .bar { margin: 1px 0 2px; height: 6px; }
+  #buffs { top: 8px; right: 8px; text-align: right; font-size: 13px; }
+  /* Health and mana sit under the map, not on it (Tom, 2026-12-15): on
+     the map they hid loot and stairs, and fading them out of the way
+     also faded the numbers just when you wanted them. */
+  #hpmp { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  #hpmp .big { display: flex; justify-content: space-between; font-size: 13px; }
+  #hpmp .bar { height: 14px; margin: 2px 0 0; }
+  #tip { width: 250px; z-index: 3; }
+  /* The bars */
+  #bars { display: flex; flex-direction: column; gap: 4px; position: relative; }
+  .barrow { display: flex; gap: 4px; }
+  .slot { position: relative; width: 78px; height: 46px; padding: 3px 4px; text-align: left; overflow: hidden; border-color: var(--c, #3c4458); background: #1a1d25; }
+  .slot .key { position: absolute; top: 1px; right: 4px; font-size: 10px; color: #7c8294; }
+  .slot .nm { display: block; font-size: 12px; line-height: 1.15; margin-top: 8px; color: var(--c, #7c8294); }
+  .slot .prog { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: #262935; }
+  .slot .prog span { display: block; height: 100%; background: var(--c); }
+  .slot.cur { background: #262b3a; box-shadow: inset 0 0 0 2px var(--c); }
+  .slot.glow { animation: glow 1.4s ease-in-out infinite; }
+  .slot.pot { width: 60px; } .slot.pot b { position: absolute; bottom: 4px; right: 6px; font-size: 12px; }
+  #bar1 .slot { height: 34px; } #bar1 .slot .nm { margin-top: 2px; }
+  @keyframes glow { 50% { box-shadow: 0 0 10px 2px var(--c); } }
+  @keyframes pulse { 50% { opacity: .65; } }
+  /* padding, not margin: the gap must belong to the card, or the mouse
+     crossing it from a slot leaves both and the card closes. */
+  /* 480 wide: the longest +/- preview, Lance's "11.5 → nothing to take back
+     (lv 0/3, +1 armour)", needs 291px of value cell; 400 left it 215. */
+  /* Over the sheet and dialogs (Tom, 2026-12-21: at 4 the sheet, at 5,
+     hid it), under the item card (10), which never shows with it. */
+  #slotCard { position: absolute; bottom: 100%; left: 0; width: 480px; padding-bottom: 4px; z-index: 9; }
+  #slotCard .card { margin-bottom: 0; }
+  .card { background: #1a1d25; border: 1px solid #2a2d38; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
+  /* Sheets and modals, over the map */
+  .panel { position: absolute; background: #171a22; border: 1px solid #3c4458; border-radius: 8px; padding: 14px 16px; z-index: 5; box-shadow: 0 8px 30px rgba(0,0,0,.6); overflow-y: auto; }
+  #sheet { top: 10px; left: 10px; right: 10px; bottom: 10px; }
+  #sheet { padding-top: 0; }
+  #sheet .sheethead { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+    background: #171a22; padding: 14px 0 10px; border-bottom: 1px solid #2a2d38; }
+  #sheet .sheethead .outs { flex: none; display: flex; gap: 28px; align-items: center; }
+  #sheet .go { background: #3a5a32; border-color: #5a8a4a; padding: 6px 18px; font-size: 15px; }
+  #sheet .warn, #modal .warn { background: #5a3a2a; border-color: #8a5a3a; }
+  /* The menu pass: a left menu, one page at a time. */
+  #sheet .sheetbody { display: flex; gap: 18px; margin-top: 12px; align-items: flex-start; }
+  #sheet .menu { position: sticky; top: 92px; flex: none; width: 130px; display: flex; flex-direction: column; gap: 4px; }
+  #sheet .menu button { text-align: left; padding: 7px 10px; font-size: 15px; background: #1a1d25; }
+  #sheet .menu button.on { background: #2c3550; border-color: #6c7cff; }
+  #sheet .menu .k { display: inline-block; width: 16px; font-size: 11px; color: #7c8294; }
+  #sheet .menu .purse { margin-top: 10px; padding: 7px 10px; border-top: 1px solid #2a2e3a; font-size: 14px; line-height: 1.6; font-weight: 600; }
+  #sheet .page { flex: 1; min-width: 0; }
+  #sheet .attrs { max-width: 560px; }
+  /* Two columns of a fixed half each. A bare 1fr is minmax(auto, 1fr):
+     it never shrinks below its widest content, so a +/- preview wider
+     than its card ("4 tiles -> 5 tiles (lv 1/3)") widened the column,
+     slid the + out from under the mouse, the preview went off, and the
+     column shrank back: the flicker again (Tom, 2026-12-19; measured, 19
+     of 34 buttons moved, by up to 199px). minmax(0, 1fr) holds the
+     width; the row's value cell clips, as .row above already asks. */
+  #sheet .spellgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 14px; }
+  #sheet .spellgrid > .card { min-width: 0; overflow: hidden; }
+  #sheet .tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 8px 0 10px; }
+  #sheet .tools button { padding: 1px 8px; font-size: 12px; }
+  #sheet .tools button.on { background: #2c3550; border-color: #6c7cff; }
+  #sheet .hint { text-transform: none; letter-spacing: 0; }
+  #sheet .itemcols { display: grid; grid-template-columns: 200px 1fr; gap: 18px; }
+  .quest { max-width: 640px; } .quest.done { opacity: .6; }
+  #shop { top: 50px; right: 10px; width: 380px; max-height: 80%; }
+  #modal { top: 60px; left: 50%; transform: translateX(-50%); width: 560px; max-height: 80%; z-index: 6; }
+  .picks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+  .picks button { text-align: left; padding: 6px 8px; }
+  /* Gear (test 12) */
+  .t-r-magic { color: #6c9cff; } .t-r-rare { color: #ffd84a; } .t-r-epic { color: #b67cff; }
+  .gear { display: grid; gap: 4px; margin-bottom: 8px; }
+  .gear.worn { grid-template-columns: 1fr; } .gear.worn button { height: 40px; }
+  .gear.bag { grid-template-columns: repeat(5, 1fr); }
+  .gear button { position: relative; height: 52px; padding: 3px 5px; text-align: left; font-size: 12px; line-height: 1.2; overflow: hidden; background: #1a1d25; }
+  .gear button[aria-disabled] { cursor: default; }
+  .gear button.take { box-shadow: inset 0 0 0 2px #ffd84a; background: #2a2a1e; }
+  .gear button.lock { opacity: .55; }
+  /* The heirloom mark: dim until set; a click toggles it. */
+  .gear .star { position: absolute; top: 1px; right: 4px; font-size: 13px; color: #4a4f60; cursor: pointer; }
+  .gear .star:hover { color: #ffd84a; } .gear .star.on { color: #ffd84a; }
+  .gear button.lock .star { cursor: default; }
+  .gear button .sl { display: block; font-size: 10px; color: #7c8294; text-transform: uppercase; }
+  .gear button.empty { opacity: .45; }
+  #itemCard { position: fixed; width: 280px; z-index: 10; pointer-events: none; }
+  #itemCard .card { margin: 0; box-shadow: 0 6px 20px rgba(0,0,0,.6); }
+  .shopitem { cursor: default; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="left">
+    <div id="stage">
+      <canvas id="cv"></canvas>
+      <div id="who" class="over"></div>
+      <div id="targetCard" class="over" style="display:none"></div>
+      <div id="buffs" class="over" style="display:none"></div>
+      <div id="tip" class="over" style="display:none"></div>
+      <div id="shop" class="panel" style="display:none"></div>
+      <div id="sheet" class="panel" style="display:none"></div>
+      <div id="modal" class="panel" style="display:none"></div>
+    </div>
+    <div id="hpmp"></div>
+    <div id="bars">
+      <div id="slotCard" style="display:none"></div>
+      <div class="barrow"><div id="bar0" class="barrow"></div><div id="pots" class="barrow" style="margin-left:10px"></div></div>
+      <div id="bar1" class="barrow"></div>
+    </div>
+  </div>
+  <div id="log"></div>
+</div>
+<div id="itemCard" style="display:none"></div>
+<template id="helpText">
+  <h2>How to play</h2>
+  <div class="small" style="line-height:1.55">
+    <b>Moving.</b> <kbd>WASD</kbd> or arrows; <kbd>Q E Z C</kbd> diagonals, or the numpad. Hold <kbd>Shift</kbd> to run: you stop when hurt or blocked, at stairs, when a monster in sight moves or a new one appears, and where a side opens. Bump a monster to hit it with your staff. <kbd>Space</kbd> waits; <kbd>X</kbd> rests until healed or something comes into sight. Mana comes back fast out of a fight (full in about ten steps) but not while an awake monster can see you: then only what Wisdom and gear add. <kbd>Enter</kbd> takes stairs: <b>&gt;</b> down, <b>&lt;</b> up.<br>
+    <b>Casting.</b> <kbd>1</kbd>–<kbd>0</kbd> cast the spell in that slot at once; <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>0</kbd> the second bar. A click on a slot does the same (self spells on you, attacks at the target); right-click a slot to choose what goes in it; hover it for the spell's card and its points. The nearest monster in sight is targeted (blue square): <kbd>Tab</kbd> moves to the next. <kbd>F</kbd> recasts the last spell; a click on any tile casts it there. Spells cast on yourself go off on <kbd>F</kbd> or any click. A slot's bar fills toward the spell's next mastery point; it glows when a point is waiting.<br>
+    <b>You.</b> Health and mana under the map; effects and their moves left at the top right. Hover yourself for your numbers; click yourself or press <kbd>I</kbd> for the sheet, where new points go in any time. Your <b>@</b> turns red below a quarter of your health.<br>
+    <b>Schools.</b> You start with Bolt. The merchant (<b style="color:#7ce0a0">M</b>, the Trial's depth 3, and in town once freed; bump him) sells a book for each school; a book is learned for good. You cast from two schools at most. Monster rings: ice-blue chilled, rose crippled, orange burning, yellow kindled. Yellow circles: how close a sleeping monster lets you get.<br>
+    <b>Shadow.</b> A martial school (Assassination, once), found, not sold: the Hollow Magister's prize. Its skills hit with your weapon (Strength and the staff, not Intelligence) and cost less mana. Exploit strikes the monster beside you, harder for each weakness on it: heavy monsters and bosses, burns, chills, cripples, and being unaware (asleep, or it noticed you and has not acted yet). Hamstring strikes and cripples: half speed, and a weakness. Stalk shrinks the yellow circles and adds dodge: get beside a sleeper before its "!", and strike in the move it gives you. Its second book, from the Loremaster: Shadow Leap (a straight leap that strikes the first monster it meets, or only moves you), Answering Blade (a dodged blow is struck back) and Whetted Mind (Strength and Intelligence each count as a share of the other).<br>
+    <b>The sheet.</b> <kbd>I</kbd> opens it; a menu on the left, one page at a time: <kbd>1</kbd> Stats, <kbd>2</kbd> Spells, <kbd>3</kbd> Items, <kbd>4</kbd> Quests, then Dungeons and, in town, the Merchant (the number row picks the page while the sheet is open).<br>
+    <b>Camp, then town.</b> Before a new generation's first step (after a death or retiring), attributes, schools and spell points all move freely, and only then. A living hero in town between dives keeps their run: new points go in, nothing comes back out. Retire (top right of the Stats page, confirmed) ends the character by choice: a new generation, inheriting as after a death, and the run's gold, gear and potions are lost.<br>
+    <b>What death keeps.</b> A death leaves a pack where you fell (<b style="color:#ff9a4a">&amp;</b>): the best rare-or-better item and half the gold, guarded by the killer's kind. The heir can reclaim it; if the heir dies first, it is gone. Once the dungeon is conquered (through the portal), mark items with <b class="t-r-rare">★</b> as heirlooms: they go to the camp chest when their owner's life ends, and at camp you choose which go down. One place comes with the conquest; four more are bought with experience (Items), five in all.<br>
+    <b>Dungeons.</b> The Trial of Beginners is five levels; at its bottom a lost merchant waits (<b style="color:#7ce0a0">M</b>): reach him and he opens a portal (<b>O</b>) out. Through it are a town, the Dungeons page, and the Cave of Abyss (depths 5–15). A waystone (<b style="color:#5ce0d0">*</b>) you touch stays an entry for your whole line, and Enter on it goes to town; so do the stairs up from a dungeon's top level. The Abyss is conquered by killing what waits at its bottom. Gold lies about (<b style="color:#ffd84a">$</b>) and monsters carry it. <kbd>H</kbd> and <kbd>M</kbd> drink potions; <kbd>R</kbd> reads a scroll of mapping.<br>
+    <b>Gear.</b> Monsters drop it (<b>[</b>, coloured: white plain, <b class="t-r-magic">blue magic</b>, <b class="t-r-rare">yellow rare</b>, and one in fifty <b class="t-r-epic">purple epic</b>: four strong affixes and a gift to one school, nothing else rolls), with potions (<b>!</b>) and scrolls (<b>?</b>); walk over it to pick it up. The deeper it was found, the stronger its numbers. On the Items page (<kbd>I</kbd>, <kbd>3</kbd>): click an item in the bag to wear it, click a worn one to take it off, right-click one in the bag to drop it; hover any item to compare it with what you wear. The merchant buys from your bag. Spells ruin loot on the floor where they land: <b style="color:#ff8a4a">fire burns scrolls</b>, <b style="color:#8fa8ff">arcane shatters potions</b>.<br> The portal (<b style="color:#d08cff">O</b>) at the bottom starts a fresh dive, rested, keeping gold and gear. A death ends the character; the heir inherits 20% of each spell's hits this life (up to 35% with the Loremaster's teaching, bought with experience on the Stats page).
+  </div>
+  <div style="margin-top:12px"><button data-do="close">Close (Esc)</button> <button data-do="saveFile">Save file…</button> <button data-do="forget" class="muted" style="float:right">Forget everything</button></div>
+</template>
+<script src="balance.js?v=47ae27242a"></script>
+<script src="rules.js?v=861db32c21"></script>
+<script src="game.js?v=2619b7ffed"></script>
+</body>
+</html>

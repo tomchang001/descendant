@@ -1,0 +1,2077 @@
+// The game's rules, with no drawing in them: a dungeon level, the hero's
+// actions, the monsters' answers, what the hero can see. Pure enough to run
+// in Node (tools/smoke.js plays it with bots).
+(function (root) {
+  const B = typeof module !== 'undefined' ? require('./balance.js') : root.BAL;
+
+  // The state lives on the function (f.a), not in a closure, so a saved
+  // run can write it down and a loaded one carry on with the same rolls.
+  function rng(seed) {
+    const f = () => {
+      f.a = (f.a + 0x6D2B79F5) >>> 0;
+      let t = f.a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    f.a = seed >>> 0;
+    return f;
+  }
+  const ri = (r, a, b) => a + Math.floor(r() * (b - a + 1));
+  // A monster's kind. An elite's (2026-12-19) is its kind with its trait
+  // laid over, made once per kind, trait and drain and kept: the rest of
+  // the rules read speed, armour, the aura and the rest off MT as for any
+  // monster, so an elite needs nothing of its own anywhere else.
+  const eliteKinds = new Map();
+  const MT = (m) => {
+    if (!m.elite) return B.monsters[m.k];
+    const key = `${m.k}|${m.elite}|${m.drain || 0}`;
+    let T = eliteKinds.get(key);
+    if (!T) {
+      const T0 = B.monsters[m.k], X = B.elites.traits[m.elite] || {};
+      T = { ...T0, name: `${X.name} ${T0.name.toLowerCase()}`, eliteOf: m.elite };
+      if (X.speedX) T.speed = T0.speed * X.speedX;
+      if (X.aura) T.aura = X.aura;
+      if (X.armour) T.armour = Math.min(0.75, (T0.armour || 0) + X.armour);
+      if (X.drain) T.drain = m.drain;
+      if (X.lurks) T.lurks = true;
+      if (X.split) T.split = X.split;
+      eliteKinds.set(key, T);
+    }
+    return T;
+  };
+  const euclid = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+  const N8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+  const wall = (s, x, y) => x < 0 || y < 0 || x >= s.w || y >= s.h || s.walls[y * s.w + x] === 1;
+  const monAt = (s, x, y) => s.mons.find((m) => m.x === x && m.y === y);
+  // Frozen Field's blocks (s.ice: { x, y, left, hits }): stop movement,
+  // never sight or a spell.
+  const iceAt = (s, x, y) => (s.ice || []).find((b) => b.x === x && b.y === y);
+
+  // Bresenham: the tiles from a to b, both ends included.
+  function line(x0, y0, x1, y1) {
+    const pts = [];
+    const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    let err = dx + dy;
+    for (;;) {
+      pts.push([x0, y0]);
+      if (x0 === x1 && y0 === y1) break;
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+    return pts;
+  }
+  // Sight: no wall strictly between. Monsters do not block sight (they do
+  // block a spell: it stops at the first one on its line).
+  const los = (s, x0, y0, x1, y1) => line(x0, y0, x1, y1).slice(1, -1).every(([x, y]) => !wall(s, x, y));
+
+  // Steps from (x, y) to every tile, walls only.
+  function dist(s, x, y) {
+    const d = new Array(s.w * s.h).fill(Infinity), q = [[x, y]];
+    d[y * s.w + x] = 0;
+    for (let qi = 0; qi < q.length; qi++) {
+      const [cx, cy] = q[qi];
+      for (const [dx, dy] of N8) {
+        const nx = cx + dx, ny = cy + dy;
+        if (wall(s, nx, ny) || d[ny * s.w + nx] !== Infinity) continue;
+        d[ny * s.w + nx] = d[cy * s.w + cx] + 1;
+        q.push([nx, ny]);
+      }
+    }
+    return d;
+  }
+
+  // ---- mastery ----
+  // Per spell: { hits, born, and a level for each attribute }. hits counts
+  // everything, inherited included; born is what this character inherited,
+  // so hits - born is what this life added. Points are not stored: they
+  // follow from the hits, so nothing can drift out of step.
+  const SPELLS = Object.keys(B.spells);
+  // A grow attribute lives beside these in the same record, so it may never
+  // share a name with one: Frozen Field's "hits" (blows to smash) was the
+  // hit counter itself, every hit read as an unearned point and was taken
+  // back, and the spell never learned (Tom, 2026-12-16).
+  for (const k of SPELLS) for (const a of Object.keys(B.spells[k].grow)) {
+    if (['hits', 'born', 'plus', 'lent'].includes(a)) throw new Error(`${k}: grow attribute "${a}" clashes with the mastery record`);
+  }
+  function freshMastery() {
+    const m = {};
+    for (const k of SPELLS) {
+      m[k] = { hits: 0, born: 0 };
+      for (const a of Object.keys(B.spells[k].grow)) m[k][a] = 0;
+    }
+    return m;
+  }
+  // The line's upgrades (B.lineUps), bought with banked experience. They
+  // belong to the line, not to a run or a hero, so game.js hands them over
+  // once (setUps, on load and on a purchase) instead of every caller
+  // threading them through; tests set them the same way.
+  let ups = {};
+  const setUps = (u) => { ups = u || {}; };
+  const upLv = (k) => Math.min(B.lineUps.prices.length, ups[k] || 0);
+  const upPrice = (k) => B.lineUps.prices[upLv(k)] ?? null;
+  const learnX = () => 1 + B.lineUps.learn.per * upLv('learn');
+  const keepShare = () => B.generations.keep + B.lineUps.keep.per * upLv('keep');
+  const lastX = () => 1 + B.lineUps.last.per * upLv('last');
+  // Total hits for n points: step x (1 + 2 + ... + n).
+  const hitsFor = (n) => B.mastery.step * n * (n + 1) / 2;
+  // Points earned by a spell's hits, up to the pool.
+  function byHits(m) {
+    let n = 0;
+    while (n < B.mastery.pool && m.hits >= hitsFor(n + 1)) n++;
+    return n;
+  }
+  // Points a spell has: its hits' plus what worn epics give it (m.plus,
+  // set by fitMastery from the gear; each attribute still stops at 3).
+  const earned = (m) => byHits(m) + (m.plus || 0);
+  const placedIn = (m, k) => Object.keys(B.spells[k].grow).reduce((t, a) => t + (m[a] || 0), 0);
+  const freePoints = (mastery, k) => earned(mastery[k]) - placedIn(mastery[k], k);
+  // Hits at which the next point comes, or null with the pool full.
+  const nextAt = (m) => byHits(m) < B.mastery.pool ? hitsFor(byHits(m) + 1) : null;
+  // Points placed beyond what the hits earned are the gear's, and m.lent
+  // lists the lines they went to, newest last, so that taking the epic off
+  // takes back those points and never an earned one. Kept no longer than
+  // the overspend: a new hit-earned point makes the oldest lent one its own.
+  function trimLent(m, k) {
+    if (!m.lent) return;
+    const over = Math.max(0, placedIn(m, k) - byHits(m));
+    while (m.lent.length > over) m.lent.shift();
+    if (!m.lent.length) delete m.lent;
+  }
+  // Fit every spell's mastery to the gear worn now: set m.plus from the
+  // kit, and take back points the gear no longer pays for (the lent ones
+  // first). Returns the names of spells that lost a point.
+  function fitMastery(mastery, H) {
+    const K = kit(H), lost = [];
+    for (const k of SPELLS) {
+      const m = mastery[k];
+      if (!m) continue;
+      const plus = K[B.spells[k].school + 'Lv'] || 0;
+      if (plus) m.plus = plus; else delete m.plus;
+      trimLent(m, k);
+      let took = false;
+      while (placedIn(m, k) > earned(m)) {
+        let a = m.lent && m.lent.pop();
+        if (!a || !(m[a] > 0)) a = Object.keys(B.spells[k].grow).reduce((x, y) => (m[y] || 0) > (m[x] || 0) ? y : x);
+        m[a]--; took = true;
+      }
+      trimLent(m, k);
+      if (took) lost.push(B.spells[k].name);
+    }
+    return lost;
+  }
+  // A death: each spell keeps what was inherited plus `keep` of what this
+  // life added, and that becomes the heir's start. Placements that the
+  // smaller pool can no longer hold are cleared, to be placed again.
+  // Returns, per spell, { had, gained, passed }.
+  function inherit(mastery) {
+    const out = {};
+    for (const k of SPELLS) {
+      const m = mastery[k], born = m.born || 0, gained = Math.max(0, m.hits - born);
+      const passed = born + keepShare() * gained;
+      out[k] = { had: m.hits, gained, passed };
+      m.hits = m.born = passed;
+      if (freePoints(mastery, k) < 0) for (const a of Object.keys(B.spells[k].grow)) m[a] = 0;
+    }
+    return out;
+  }
+
+  // Take a point back out (the page allows it only between runs).
+  function shrink(mastery, k, attr) {
+    const m = mastery[k];
+    if (!m || !(attr in B.spells[k].grow) || !(m[attr] > 0)) return false;
+    m[attr]--;
+    const i = (m.lent || []).lastIndexOf(attr);
+    if (i >= 0) m.lent.splice(i, 1);
+    trimLent(m, k);
+    return true;
+  }
+  const costCap = (k) => Math.round((B.spells[k].cost - B.mastery.minCost) / B.spells[k].grow.cost);
+  // The most levels attribute a of spell k may take.
+  // A spell may cap a line lower than maxLevel (`caps`: Mortar's splash at
+  // two levels, where a third emptied a room).
+  const capOf = (k, a) => Math.min(B.mastery.maxLevel, a === 'cost' ? costCap(k) : Infinity, (B.spells[k].caps || {})[a] ?? Infinity);
+  // A spell's attributes now: base plus mastery levels times growth.
+  function spell(mastery, k) {
+    const S = B.spells[k], m = mastery[k], out = { ...S };
+    for (const [a, g] of Object.entries(S.grow)) out[a] = a === 'cost' ? Math.max(B.mastery.minCost, S.cost - g * m.cost) : S[a] + g * m[a];
+    return out;
+  }
+  function grow(mastery, k, attr) {
+    const m = mastery[k];
+    if (!m || freePoints(mastery, k) < 1 || !(attr in B.spells[k].grow) || m[attr] >= capOf(k, attr)) return false;
+    m[attr]++;
+    if (placedIn(m, k) > byHits(m)) (m.lent = m.lent || []).push(attr);
+    return true;
+  }
+
+  // ---- a level ----
+  let ids = 0;
+  const scale = (depth) => 1 + B.spawn.depthGrow * (depth - 1);
+  // A dungeon's data (test 14), and which kinds live at a depth of it, by
+  // weight: the first table whose "up to" reaches the depth, the last
+  // repeating below.
+  const DG = (id) => B.dungeons[id] || B.dungeons.trial;
+  const weightsAt = (id, depth) => { const W = DG(id).weights; return (W.find(([to]) => depth <= to) || W[W.length - 1])[1]; };
+
+  // ---- resistance: one model, four types (2026-12-19) ----
+  // Every hit is of one type: physical (arcane, the staff and the martial
+  // schools, met by a monster's armour), fire, cold or storm (met by a
+  // monster of that element, at B.elements.own). A resistance is a share
+  // of the hit, fixed by the monster's kind, never grown with depth.
+  // ignore: the share of that resistance the attack ignores, one rule for
+  // what were two (Pierce on an element, bypass on armour; Tom, 2026-12-19):
+  // an attack's own bypass (Exploit all of it, Lance half) plus an epic's
+  // Pierce for its school. Of a 100 cold hit on a frost jackal 50 lands, a
+  // quarter ignored lands 62.5; of a 100 staff hit on the warlord (50%),
+  // 50, and Exploit's whole bypass lands 100.
+  // An element's resistance also takes that element's effect (burn and
+  // kindle; chill and hold; shock and silence), and ignoring part of it
+  // does not give the effect back: Pierce is damage only. Arcane is never
+  // resisted by element; no element is weak to another (2026-12-19).
+  // A monster's armour: the share of a physical hit its kind takes
+  // (2026-12-17). A monster saved before carries a flat number of its own
+  // (m.armour); it is ignored, the kind's share read instead.
+  const armourOf = (m) => MT(m).armour || 0;
+  const resType = (school) => B.elements.types.includes(school) ? school : 'physical';
+  // res: a monster's resistance to elements not its own (the dragons,
+  // 2026-12-19: a quarter of the other two). Only its own element's
+  // resistance takes the effect too.
+  const resOf = (m, type) => type === 'physical' ? armourOf(m) : MT(m).element === type ? B.elements.own : ((MT(m).res || {})[type] || 0);
+  function resist(m, dmg, school, ignore = 0) {
+    const type = resType(school), full = resOf(m, type), x = dmg * (1 - full * (1 - Math.min(1, ignore)));
+    let note = '';
+    if (type === 'physical') { const was = Math.round(dmg); if (was > Math.round(x)) note = `armour took ${was - Math.max(1, Math.round(x))}`; }
+    else if (full) note = ignore > 0 ? 'resisted, pierced' : 'resisted';
+    return { dmg: Math.max(1, Math.round(x)), effect: type === 'physical' || MT(m).element !== type, note };
+  }
+  // pay: what a kill's experience and gold are multiplied by. A dungeon
+  // with `monsters` times the ordinary density pays 1 / that a kill, so a
+  // level pays as an ordinary one would (Tom, 2026-12-16: "the per-kill
+  // rate can drop as we increase monster density"); a boss pays in full.
+  const payOf = (id) => 1 / (((DG(id).level || {}).monsters) || B.level.monsters || 1);
+  function mon(k, x, y, depth, pay = 1) {
+    // Health and damage grow by depthGrow; experience and gold by
+    // rewardGrow (test 8; the same 8% since 2026-12-17).
+    const T = B.monsters[k], f = scale(depth), g = 1 + B.spawn.rewardGrow * (depth - 1) , hp = Math.round(T.hp * f);
+    const p = T.boss ? 1 : pay, xp = T.xp ? Math.max(1, Math.round(T.xp * g * p)) : 0;
+    return { id: ++ids, k, x, y, hp, max: hp, dmg: Math.round(T.dmg * f), xp, gold: Math.round((T.gold || 0) * g * p), awake: false, fresh: false, energy: 0 };
+  }
+
+  // ---- items (test 12) ----
+  // Whether affix a can roll on base b found on `depth`: its slots, armour
+  // only where it says so, and not before its `from` depth (Grounding:
+  // storm monsters come at 35, and an affix with nothing to answer is a
+  // wasted roll on every item before them).
+  const affixFits = (a, b, depth) => { const A = I.affixes[a]; return !A.noRoll && (!A.armoured || b.armour) && (!A.slots || A.slots.includes(b.slot)) && !(A.from && depth < A.from); };
+  // An item: { id, base, slot, depth, rarity, name, affixes: [{ a, v }],
+  // mods }. mods is everything it does, worked out once when it is made:
+  // armour, flat, spellCost, noDodge, melee, mp, an attribute (str...dex),
+  // a school's damage (fireX...), resistance (resFire, resCold), regen,
+  // light. The hero's kit is the sum of the mods worn.
+  const I = B.items;
+  let itemIds = 0;
+  const pickW = (r, entries) => { let t = r() * entries.reduce((x, [, w]) => x + w, 0); for (const [k, w] of entries) if ((t -= w) < 0) return k; return entries[0][0]; };
+  const roundTo = (v, step) => Math.round(v / step) * step;
+  function affixValue(a, depth, roll) {
+    const A = I.affixes[a], [lo, hi] = A.roll || [0.75, 1.25];
+    const v = Math.max(A.step, roundTo((A.base + A.per * (depth - 1)) * (lo + (hi - lo) * roll), A.step));
+    return +(A.max ? Math.min(A.max, v) : v).toFixed(2);
+  }
+  function itemMods(it) {
+    const b = I.bases[it.base], g = 1 + I.grow * (it.depth - 1), m = {};
+    if (b.armour) m.armour = Math.round(b.armour * g);
+    // The weapon's damage is its base, not grown with depth (2026-12-17).
+    if (b.melee) m.melee = b.melee;
+    if (b.mp) m.mp = Math.round(b.mp * g);
+    if (b.flat) m.flat = b.flat;
+    if (b.spellCost) m.spellCost = b.spellCost;
+    if (b.noDodge) m.noDodge = true;
+    // An affix's max holds for items already found too (a save's 85% helm
+    // reads 35%): the ceiling is a rule of the game, not of the roll.
+    for (const { a, v } of it.affixes) { const A = I.affixes[a], k = A.mod; m[k] = +((m[k] || 0) + (A.max ? Math.min(A.max, v) : v)).toFixed(2); }
+    // An epic's signature, read from balance each time (so a change to it
+    // reaches epics already found): fireLv, fireThrift, fireDrain...
+    if (it.sig && I.signatures[it.sig.k]) m[it.sig.school + SIG[it.sig.k]] = I.signatures[it.sig.k].v;
+    if (it.glow) m.light = (m.light || 0) + it.glow;
+    return m;
+  }
+  const SIG = { lv: 'Lv', thrift: 'Thrift', drain: 'Drain', pierce: 'Pierce' };
+  // The hero's resistance to each element, as gear's mods name it.
+  const RES = { fire: 'resFire', cold: 'resCold', storm: 'resStorm' };
+  // An epic's Pierce for school c: the share of the resistance its hits
+  // meet that they ignore (resist's `ignore`), whatever the type.
+  const pierceOf = (H, c) => kit(H)[c + 'Pierce'] || 0;
+  // Recompute saved items' mods under the current rules.
+  // An affix the game no longer has (Charisma and Sturdy, 2026-12-17) is
+  // dropped from items already found, and a magic item, named by its
+  // affixes, is named again from what is left.
+  // Changes to an affix's numbers that saved pieces take as well: rules
+  // version -> affix -> its old [base, per]. An item's roll is not stored,
+  // only its value, so the value is scaled by new / old at the item's
+  // depth, which is the same roll under the new numbers (to the step).
+  // makeItem stamps `rules` with the latest, so only older pieces move.
+  // 2: the school affixes and Keen raised to beat Intelligence and
+  // Strength (2026-12-17, balance.js affixes).
+  const RESCALE = { 2: Object.fromEntries(['fiery', 'frozen', 'arcane', 'charged', 'keen'].map((a) => [a, [0.10, 0.025]])) };
+  const RULES = Math.max(...Object.keys(RESCALE).map(Number));
+  function rescale(it) {
+    for (let v = (it.rules || 1) + 1; v <= RULES; v++) {
+      const was = RESCALE[v] || {};
+      const fix = (x) => {
+        const old = was[x.a], A = I.affixes[x.a];
+        if (!old || !A) return;
+        const d = it.depth || 1, from = old[0] + old[1] * (d - 1), to = A.base + A.per * (d - 1);
+        x.v = Math.max(A.step, roundTo(x.v * to / from, A.step));
+        if (A.max) x.v = Math.min(A.max, x.v);
+      };
+      it.affixes.forEach(fix);
+      if (it.reforge && it.reforge.offers) it.reforge.offers.forEach(fix);
+    }
+    it.rules = RULES;
+  }
+  function refreshItems(list) {
+    for (const it of list || []) {
+      if (!it || !it.affixes || !I.bases[it.base]) continue;
+      rescale(it);
+      const kept = it.affixes.filter((x) => I.affixes[x.a]);
+      if (kept.length < it.affixes.length) {
+        it.affixes = kept;
+        if (it.rarity === 'magic' || it.rarity === 'normal') {
+          const pre = kept.find((x) => I.affixes[x.a].pre), suf = kept.find((x) => !I.affixes[x.a].pre);
+          it.name = [pre && I.affixes[pre.a].name, I.bases[it.base].name, suf && I.affixes[suf.a].name].filter(Boolean).join(' ');
+        }
+      }
+      it.mods = itemMods(it);
+    }
+  }
+  // A new item. base and rarity may be forced (the merchant's are plain).
+  function makeItem(r, depth, base, rarity) {
+    base = base || pickW(r, Object.entries(I.bases).map(([k, b]) => [k, b.w]));
+    const b = I.bases[base], R_ = I.rarity;
+    if (!rarity) {
+      const at = (k) => R_[k].at1 + R_[k].per * (depth - 1), x = r(), epic = at('epic'), rare = at('rare'), magic = at('magic');
+      rarity = x < epic ? 'epic' : x < epic + rare ? 'rare' : x < epic + rare + magic ? 'magic' : 'normal';
+      if (rarity === 'normal' && b.magic) rarity = 'magic';
+    }
+    const it = { id: ++itemIds, base, slot: b.slot, depth, rarity, affixes: [], rules: RULES };
+    if (rarity !== 'normal') {
+      const [lo, hi] = R_[rarity].affixes, want = lo + Math.floor(r() * (hi - lo + 1));
+      // At most one prefix and one suffix on a magic item; a rare or an
+      // epic takes any mix, never the same affix twice. An epic's rolls are
+      // squeezed into its rarity's `roll` (the top half).
+      const [rlo, rhi] = R_[rarity].roll || [0, 1], named = rarity === 'rare' || rarity === 'epic';
+      let pool = Object.keys(I.affixes).filter((a) => affixFits(a, b, depth));
+      for (let n = 0; n < want && pool.length; n++) {
+        const a = pool[Math.floor(r() * pool.length)];
+        it.affixes.push({ a, v: affixValue(a, depth, rlo + (rhi - rlo) * r()) });
+        pool = pool.filter((x) => x !== a && (named || !!I.affixes[x].pre !== !!I.affixes[a].pre));
+      }
+    }
+    if (rarity === 'epic') {
+      const sigs = Object.keys(I.signatures), order = B.schools.order;
+      it.sig = { k: sigs[Math.floor(r() * sigs.length)], school: order[Math.floor(r() * order.length)] };
+      it.name = `${I.epicB[b.slot]} of ${I.epicA[Math.floor(r() * I.epicA.length)]}`;
+    } else if (rarity === 'rare') {
+      const words = I.rareB[b.slot];
+      it.name = `${I.rareA[Math.floor(r() * I.rareA.length)]} ${words[Math.floor(r() * words.length)]}`;
+    } else {
+      const pre = it.affixes.find((x) => I.affixes[x.a].pre), suf = it.affixes.find((x) => !I.affixes[x.a].pre);
+      it.name = [pre && I.affixes[pre.a].name, b.name, suf && I.affixes[suf.a].name].filter(Boolean).join(' ');
+    }
+    // Light, free on top of the affixes (balance.js items.glow). Rolled
+    // last, so everything before it rolls as it did.
+    if (rarity !== 'normal' && r() < I.glow.chance) it.glow = I.glow.light;
+    it.mods = itemMods(it);
+    return it;
+  }
+  // The forge (2026-12-16). Salvage: the ingots an item breaks into (epics
+  // only since 2026-12-17). Raising an item's depth was here and is gone
+  // (Tom, 2026-12-17): it took the reason to look for new gear.
+  const salvageOf = (it) => (it && I.forge.salvage[it.rarity]) || 0;
+  // Reforging (2026-12-17): rares and epics only (a magic item's name is
+  // its affixes, and it is never near-perfect). `it.forged` is the affix
+  // the item is locked to once reforged; `it.reforge` holds a paid try's
+  // offers until one is taken or the old kept, so leaving the page cannot
+  // roll them again for free.
+  const reforgeable = (it) => !!it && (it.rarity === 'rare' || it.rarity === 'epic');
+  const canReforge = (it, a) => reforgeable(it) && !it.reforge && it.affixes.some((x) => x.a === a)
+    && (!it.forged || it.forged === a || !it.affixes.some((x) => x.a === it.forged));
+  // Every affix a piece's base can roll (its slot, and armour if it needs
+  // it): what a reforge's offers draw from, and what the forge page lists
+  // (Tom, 2026-12-17, reforging away a damage affix a helm no longer rolls:
+  // "Is it possible to list the possible affixes?").
+  const slotAffixes = (it) => Object.keys(I.affixes).filter((x) => affixFits(x, I.bases[it.base], it.depth || 1));
+  function reforgeOffers(r, it, a) {
+    const [rlo, rhi] = I.rarity[it.rarity].roll || [0, 1], roll = () => rlo + (rhi - rlo) * r();
+    let pool = slotAffixes(it).filter((x) => !it.affixes.some((y) => y.a === x));
+    const out = [{ a, v: affixValue(a, it.depth, roll()) }];
+    for (let n = 0; n < I.forge.offers && pool.length; n++) {
+      const x = pool[Math.floor(r() * pool.length)];
+      pool = pool.filter((y) => y !== x);
+      out.push({ a: x, v: affixValue(x, it.depth, roll()) });
+    }
+    return out;
+  }
+  function startReforge(r, it, a) {
+    if (!canReforge(it, a)) return false;
+    it.reforge = { a, offers: reforgeOffers(r, it, a) };
+    return true;
+  }
+  // n: which offer to take; anything else keeps the old affix. Either way
+  // the item is locked to whatever now sits in that place.
+  function takeReforge(it, n) {
+    const p = it && it.reforge;
+    if (!p) return null;
+    const i = it.affixes.findIndex((x) => x.a === p.a), o = p.offers[n];
+    if (o && i >= 0) it.affixes[i] = { a: o.a, v: o.v };
+    it.forged = o && i >= 0 ? o.a : p.a;
+    delete it.reforge;
+    it.mods = itemMods(it);
+    return it.forged;
+  }
+  // What an item is worth, and what the merchant pays for it.
+  const valueOf = (it) => Math.round(I.bases[it.base].price * I.rarity[it.rarity].x * (1 + I.valueGrow * (it.depth - 1)));
+  const sellPrice = (it) => Math.max(1, Math.round(valueOf(it) * I.sell));
+
+  // ---- kit: gold, gear, potions (test 7, items since test 12) ----
+  // What the hero wears adds up to: every mod of every item worn.
+  function kit(H) {
+    const out = { armour: 0, flat: 0, spellCost: 0, noDodge: false };
+    for (const it of Object.values((H && H.gear) || {})) {
+      if (!it || !it.mods) continue;
+      for (const [k, v] of Object.entries(it.mods)) out[k] = k === 'noDodge' ? out[k] || v : (out[k] || 0) + v;
+    }
+    // The Elements (resAll) adds to each element's resistance, inside the cap.
+    if (out.resAll) for (const k of Object.values(RES)) out[k] = (out[k] || 0) + out.resAll;
+    for (const k of Object.values(RES)) if (out[k]) out[k] = +Math.min(I.resistCap, out[k]).toFixed(2);
+    if (out.light) out.light = Math.min(I.lightCap, out.light);
+    for (const sc of B.schools.order) if (out[sc + 'Thrift']) out[sc + 'Thrift'] = Math.min(I.signatures.thrift.cap, out[sc + 'Thrift']);
+    for (const sc of B.schools.order) if (out[sc + 'Pierce']) out[sc + 'Pierce'] = Math.min(I.signatures.pierce.cap, out[sc + 'Pierce']);
+    // Ice Armor 2 (cold II): its armour adds to gear's while it lasts, so
+    // every place that reads armour (the cut, the sheet) counts it.
+    if (H && H.buffs && H.buffs.ice2) out.armour += H.buffs.ice2.armour;
+    return out;
+  }
+  // The hero as attributes and gear make them: derived() of the placed
+  // attributes plus gear's, plus gear's flat mana, regen and staff.
+  function heroD(H) {
+    const K = kit(H), st = { ...(H.stats || {}) };
+    for (const k of B.stats.order) if (K[k]) st[k] = (st[k] || 0) + K[k];
+    // Whetted Mind (shadow II): each of Strength and Intelligence counts as
+    // at least `share` of the other, gear's included, both read before
+    // either is raised. Everything downstream (the weapon, spells, the
+    // sheet) sees the raised value.
+    const br = H && H.buffs && H.buffs.bridge;
+    if (br) {
+      const s0 = st.str || 0, i0 = st.int || 0;
+      st.str = Math.max(s0, Math.floor(br.share * i0)); st.int = Math.max(i0, Math.floor(br.share * s0));
+    }
+    const D = derived(st);
+    D.mp += K.mp || 0; D.hpRegen += K.hpRegen || 0; D.mpRegen += K.mpRegen || 0;
+    // Mana Aura holds back a share of the pool while it lasts: the max is
+    // smaller, and comes back when it lapses (what is spent stays spent).
+    if (H && H.buffs && H.buffs.aura) D.mp = Math.round(D.mp * (1 - H.buffs.aura.reserve));
+    // Whetted Mind holds back its share the same way, on top.
+    if (br) D.mp = Math.round(D.mp * (1 - br.reserve));
+    D.haste = K.haste || 0; D.speed = Math.min(B.stats.speedCap, 1 + curve('speed', D.haste));
+    // The weapon adds like a spell (2026-12-17): (2 + the staff's damage) x
+    // (1 + Strength's 8% a point + Keen). Keen and Strength add, as a
+    // school's % adds with Intelligence; they used to multiply.
+    D.meleeX += K.meleeX || 0;
+    D.melee = Math.round((B.hero.melee + (K.melee || 0)) * (1 + D.meleeX));
+    D.stats = st;
+    return D;
+  }
+  // Put an item from the bag on (what was in its slot goes to the bag in
+  // its place), or take one off into the bag. Max health and mana move with
+  // it, as a placed attribute does mid-dive: the difference, not a refill.
+  function withMax(H, fn) {
+    const was = heroD(H); fn(); const now = heroD(H);
+    H.hp = Math.max(1, Math.min(now.hp, H.hp + now.hp - was.hp)); H.mp = Math.max(0, Math.min(now.mp, H.mp + now.mp - was.mp));
+  }
+  function equip(H, i) {
+    const it = H.bag[i];
+    if (!it) return null;
+    let slot = it.slot;
+    if (slot === 'ring') slot = !H.gear.ring1 ? 'ring1' : !H.gear.ring2 ? 'ring2' : 'ring1';
+    withMax(H, () => { const old = H.gear[slot]; H.gear[slot] = it; if (old) H.bag[i] = old; else H.bag.splice(i, 1); });
+    return `You put on the ${it.name}.`;
+  }
+  function unequip(H, slot) {
+    const it = H.gear[slot];
+    if (!it) return null;
+    if (H.bag.length >= I.bag) return 'Your bag is full.';
+    withMax(H, () => { delete H.gear[slot]; H.bag.push(it); });
+    return `You take off the ${it.name}.`;
+  }
+  // Potion tiers (2026-12-17): a group's potions, smallest first; the one
+  // that drops on depth d (the deepest whose `from` it has reached); and
+  // the one to drink: `pin` if carried, else the smallest that covers the
+  // health missing, else the biggest carried (null: none carried).
+  const tiersOf = (group) => Object.keys(B.shop).filter((k) => B.shop[k].group === group).sort((a, b) => B.shop[a].hp - B.shop[b].hp);
+  const potionAt = (group, d) => tiersOf(group).filter((k) => (B.shop[k].from || 1) <= d).pop();
+  function pickPotion(H, group, pin) {
+    const have = tiersOf(group).filter((k) => H.pack[k] > 0);
+    if (!have.length) return null;
+    if (pin && have.includes(pin)) return pin;
+    const missing = heroD(H).hp - H.hp;
+    return have.find((k) => B.shop[k].hp >= missing) || have[have.length - 1];
+  }
+  // Loot on the floor: { x, y, item } or { x, y, pot: a B.shop key (a potion or the scroll) }.
+  const lootName = (l) => l.pack ? `${l.pack.owner}'s pack` : l.item ? l.item.name : B.shop[l.pot].name;
+  // Pick up everything on the hero's tile: gold, potions, scrolls, and
+  // gear while the bag has room.
+  function pickUp(s, ev) {
+    const H = s.hero;
+    const p = (s.piles || []).find((q) => q.x === H.x && q.y === H.y);
+    if (p) { H.gold = (H.gold || 0) + p.n; s.piles.splice(s.piles.indexOf(p), 1); ev.push({ t: 'good', msg: `You pick up ${p.n} gold.` }); }
+    for (const l of (s.loot || []).filter((q) => q.x === H.x && q.y === H.y)) {
+      // The fallen's pack (test 13): the gold at once, the item while the
+      // bag has room. Emptied, it is reclaimed for good (s.reclaimed).
+      if (l.pack) {
+        const P = l.pack, got = [];
+        if (P.gold) { H.gold = (H.gold || 0) + P.gold; got.push(`${P.gold} gold`); P.gold = 0; }
+        if (P.item && H.bag.length < I.bag) { H.bag.push(P.item); got.push(`the ${P.item.name}`); P.item = null; }
+        if (got.length) ev.push({ t: 'r-rare', msg: `You reclaim ${P.owner}'s pack: ${got.join(' and ')}.` });
+        if (P.item) { ev.push({ t: 'warn', msg: `Your bag is full: the ${P.item.name} stays in ${P.owner}'s pack.` }); continue; }
+        s.reclaimed = true;
+      } else if (l.item) {
+        // Rarities the player leaves (the Items page's Pick up row, Tom
+        // 2026-12-16: "I pretty much ignore anything except rare and epic
+        // now"): stepped over, left where they lie. H.leave is set by the
+        // page before each action; a hero without it picks up everything.
+        if (H.leave && H.leave.includes(l.item.rarity)) { ev.push({ t: 'muted', msg: `You leave the ${l.item.name} (not picking up ${l.item.rarity} items).` }); continue; }
+        if (H.bag.length >= I.bag) { ev.push({ t: 'warn', msg: `Your bag is full: the ${l.item.name} stays on the floor.` }); continue; }
+        H.bag.push(l.item);
+        ev.push({ t: l.item.rarity === 'normal' ? 'good' : 'r-' + l.item.rarity, msg: `You pick up the ${l.item.name}.` });
+      } else {
+        H.pack[l.pot] = (H.pack[l.pot] || 0) + 1;
+        ev.push({ t: 'good', msg: `You pick up a ${B.shop[l.pot].name.toLowerCase()}.` });
+      }
+      s.loot.splice(s.loot.indexOf(l), 1);
+    }
+  }
+  // A kill's chance of a Scroll of Mapping: the floor's scrollsPerFloor
+  // over its monsters (set by newLevel). A level from an older save has
+  // none: it is shared then among the monsters left, this one counted.
+  function scrollShare(s, m) {
+    if (s.scrollShare == null) {
+      const left = s.mons.filter((o) => o !== m && !MT(o).boss).length + 1;
+      s.scrollShare = I.drop.scrollsPerFloor / left;
+    }
+    return s.scrollShare;
+  }
+  // An elemental area's boss drop (2026-12-19; Tom: "Not terrible if the
+  // drops are semi-random"): half the time an epic whose signature is
+  // Pierce for the element, else a rare that carries the element's
+  // resistance, rolled in the top half (one of its affixes swapped for it
+  // if it did not already). Resistance answers the area for everyone;
+  // Pierce for the one school it resists.
+  function wardItem(r, depth, el) {
+    let it;
+    if (r() < 0.5) { it = makeItem(r, depth, null, 'epic'); it.sig = { k: 'pierce', school: el }; }
+    else {
+      it = makeItem(r, depth, null, 'rare');
+      const a = Object.keys(I.affixes).find((x) => I.affixes[x].mod === RES[el]);
+      if (!it.affixes.some((x) => x.a === a)) it.affixes[Math.floor(r() * it.affixes.length)] = { a, v: affixValue(a, depth, 0.5 + 0.5 * r()) };
+    }
+    refreshItems([it]);
+    return it;
+  }
+  // A kill's drops, each rolled apart, on the tile it died on.
+  function drops(s, m, ev) {
+    const T = MT(m), D = I.drop, out = [];
+    // A boss always leaves a rare (test 14); its first kill's prize, the
+    // book, is the line's business and the game's (s.bossDown).
+    if (T.boss) out.push({ item: DG(s.dungeon).bossDrop ? wardItem(s.rand, s.depth, DG(s.dungeon).bossDrop) : makeItem(s.rand, s.depth, null, 'rare') });
+    else if (m.elite) { let it = makeItem(s.rand, s.depth); if (it.rarity === 'normal') it = makeItem(s.rand, s.depth, null, 'magic'); out.push({ item: it }); }
+    else if (s.rand() < (T.drop != null ? T.drop : D.item) * (s.itemShare != null ? s.itemShare : 1)) out.push({ item: makeItem(s.rand, s.depth) });
+    if (s.rand() < D.potion) out.push({ pot: potionAt('heal', s.depth) });
+    if (s.rand() < D.mana) out.push({ pot: 'mana' });
+    if (!T.boss && s.rand() < scrollShare(s, m)) out.push({ pot: 'map' });
+    for (const o of out) {
+      (s.loot = s.loot || []).push({ x: m.x, y: m.y, ...o });
+      if (sees(s, m.x, m.y)) ev.push({ t: o.item && o.item.rarity !== 'normal' ? 'r-' + o.item.rarity : 'muted', msg: `The ${T.name} drops ${o.item ? `the ${o.item.name}` : `a ${B.shop[o.pot].name.toLowerCase()}`}.` });
+    }
+  }
+  // Spells destroy loot on the floor by school (Tom, 2026-12-14): fire
+  // burns scrolls, arcane shatters potions, wherever the spell lands: its
+  // impact tile and splash, and every monster it strikes. Loot a kill drops
+  // falls after the blast, so a spell never destroys its own kill's drop;
+  // the next one may.
+  const ruins = { fire: (l) => l.pot === 'map', arcane: (l) => !!l.pot && B.shop[l.pot].kind === 'potion' };
+  function scorch(s, sp, at, struck, ev) {
+    const bad = ruins[sp.school];
+    if (!bad || !(s.loot && s.loot.length)) return;
+    const reach = (sp.splash || 0) + 0.5;
+    for (const l of s.loot.filter((q) => bad(q) && ((euclid(q, at) <= reach && los(s, at.x, at.y, q.x, q.y)) || struck.some((m) => m.x === q.x && m.y === q.y)))) {
+      s.loot.splice(s.loot.indexOf(l), 1);
+      if (sees(s, l.x, l.y)) ev.push({ t: 'warn', msg: `The ${sp.name} ${sp.school === 'fire' ? 'burns' : 'shatters'} a ${lootName(l).toLowerCase()} on the floor.` });
+    }
+  }
+  // The share of a hit armour takes on a depth: A / (A + k), with k grown
+  // by depth at the rate gear grows (see balance.js armour).
+  const armourK = (depth = 1) => B.armour.k * (1 + B.items.grow * (Math.max(1, depth) - 1));
+  const armourCut = (A, depth = 1) => A / (A + armourK(depth));
+  // A monster's hit after armour: the share first, then the flat.
+  function afterArmour(H, dmg, depth = 1) {
+    const K = kit(H);
+    return Math.max(B.armour.minHit, Math.round(dmg * (1 - armourCut(K.armour, depth))) - K.flat);
+  }
+  // A spell's mana cost as cast, heavy armour included.
+  // An epic's thrift takes its share off the spell's own cost first.
+  // Fire Heart (fire II): its buff, if running.
+  const heartOf = (H) => (H && H.buffs && H.buffs.heart) || null;
+  // What a school's spells cost less: gear's Thrift, and Fire Heart's cut
+  // for fire, together never past 90%.
+  const thriftOf = (H, school) => Math.min(0.9, (kit(H)[school + 'Thrift'] || 0) + (school === 'fire' && heartOf(H) ? heartOf(H).save : 0));
+  // How much more a school's spells do now: Fire Heart, for fire. The
+  // burn a hit sets is a share of the hit, so it is heated too.
+  const heatOf = (H, school) => 1 + (school === 'fire' && heartOf(H) ? heartOf(H).hot : 0);
+  // The burn a monster has still to take, all its burns together.
+  const burnLeft = (m) => (m.burns || []).reduce((t, b) => t + b.per * b.left, 0);
+  const costOf = (mastery, H, k) => { const K = kit(H); return +(spell(mastery, k).cost * (1 - thriftOf(H, B.spells[k].school)) + K.spellCost).toFixed(1); };
+  const castCost = (s, k) => costOf(s.mastery, s.hero, k);
+  // A shop entry's name and list price: gear is a plain base.
+  const shopName = (key) => B.shop[key].kind === 'gear' ? I.bases[key].name : B.shop[key].name;
+  const shopPrice = (key) => B.shop[key].kind === 'gear' ? I.bases[key].price : B.shop[key].price;
+  // A shop price (gear's included). Was cut by Charisma until 2026-12-17.
+  const priceOf = (key) => shopPrice(key);
+  // Buy one thing for this hero. Returns a log line, or why not. Gear goes
+  // on at once; what it replaces goes to the bag, or is left if it is full.
+  function buy(H, key) {
+    const it = B.shop[key];
+    if (!it || it.sold === false) return { ok: false, msg: 'No such thing.' };
+    const p = priceOf(key, H), name = shopName(key);
+    if (H.gold < p) return { ok: false, msg: `${name} costs ${p} gold; you have ${H.gold}.` };
+    H.gold -= p;
+    if (it.kind !== 'gear') { H.pack[key] = (H.pack[key] || 0) + 1; return { ok: true, msg: `Bought a ${name} for ${p} gold.` }; }
+    const item = makeItem(() => 0.5, 1, key, 'normal');
+    H.bag.push(item);
+    equip(H, H.bag.length - 1);
+    let left = '';
+    if (H.bag.length > I.bag) left = `; the ${H.bag.pop().name} is left behind (your bag is full)`;
+    return { ok: true, msg: `Bought ${name} for ${p} gold and put it on${left}.` };
+  }
+  // Sell an item from the bag.
+  function sell(H, i) {
+    const it = H.bag[i];
+    if (!it) return null;
+    const p = sellPrice(it, H);
+    H.bag.splice(i, 1); H.gold = (H.gold || 0) + p;
+    return `Sold the ${it.name} for ${p} gold.`;
+  }
+  // ---- what death keeps (test 13) ----
+  const RANK = { normal: 0, magic: 1, rare: 2, epic: 3, unique: 4 };
+  const carried = (H) => [...Object.values(H.gear || {}), ...(H.bag || [])].filter(Boolean);
+  // The heirlooms a hero carries: back to the chest when the life ends.
+  const heirlooms = (H) => carried(H).filter((it) => it.heir);
+  // The fallen's pack: the best rare-or-better item that is not an
+  // heirloom, and half the gold. Null when there is nothing to leave.
+  function packOf(H, owner, killer, depth) {
+    const P = I.pack, pool = carried(H).filter((it) => !it.heir && RANK[it.rarity] >= RANK[P.min]);
+    pool.sort((a, b) => RANK[b.rarity] - RANK[a.rarity] || b.depth - a.depth || valueOf(b) - valueOf(a));
+    const gold = Math.floor((H.gold || 0) * P.gold);
+    if (!pool.length && !gold) return null;
+    return { owner, depth, killer: killer || null, item: pool[0] || null, gold };
+  }
+  // The pack on its depth: in a room that is neither the hero's nor the
+  // merchant's, with the killer's kind sleeping round it. Called on every
+  // arrival at that depth, since a level is built fresh each visit.
+  function placePack(s, pk) {
+    const H = s.hero, r = s.rand, here = s.roomOf[H.y * s.w + H.x];
+    const ids = s.rooms.map((_, i) => i).filter((i) => i !== here && !(s.merchant && s.merchant.room === i));
+    const room = s.rooms[ids.length ? ids[Math.floor(r() * ids.length)] : 0];
+    const taken = (x, y) => monAt(s, x, y) || (x === H.x && y === H.y) || (s.merchant && s.merchant.x === x && s.merchant.y === y)
+      || (s.captive && s.captive.x === x && s.captive.y === y)
+      || [s.stairs.up, s.stairs.down, s.portal, s.waystone].some((st) => st && st[0] === x && st[1] === y);
+    const spot = () => [room.x + Math.floor(r() * room.w), room.y + Math.floor(r() * room.h)];
+    let at = spot();
+    for (let t = 0; t < 50 && taken(at[0], at[1]); t++) at = spot();
+    (s.loot = s.loot || []).push({ x: at[0], y: at[1], pack: { owner: pk.owner, item: pk.item, gold: pk.gold } });
+    // The guard: the kind that killed the owner, else the depth's commonest.
+    const k = B.monsters[pk.killer] && !B.monsters[pk.killer].boss ? pk.killer : Object.entries(weightsAt(s.dungeon, s.depth)).sort((a, b) => b[1] - a[1])[0][0];
+    const T = B.monsters[k], size = T.pack ? ri(r, T.pack[0], T.pack[1]) : 1;
+    for (let placed = 0, t = 0; placed < size && t < 60; t++) {
+      const x = at[0] + ri(r, -2, 2), y = at[1] + ri(r, -2, 2);
+      if (wall(s, x, y) || taken(x, y) || (x === at[0] && y === at[1]) || euclid({ x, y }, H) < 3) continue;
+      const m = mon(k, x, y, s.depth, payOf(s.dungeon));
+      m.hp = m.max = Math.round(m.hp * I.pack.hp); m.xp = Math.round(m.xp * I.pack.xp); m.guard = pk.owner;
+      s.mons.push(m); placed++;
+    }
+    return at;
+  }
+  // The price of the next heirloom place, after `bought` of them.
+  // null once every listed place is bought: the list is the cap.
+  // smith: the Blacksmith is freed, and his five places follow the first.
+  const heirPrice = (bought, smith = false) => (smith ? [...I.heirloom.prices, ...I.heirloom.smith] : I.heirloom.prices)[bought] ?? null;
+
+  // ---- attributes ----
+  // What a set of attributes makes of the hero: maxima, regen, staff
+  // damage, the spell multiplier, the dodge chance.
+  // Dodge from Dexterity, speed from Haste (2026-12-17): max x R / (R + k)
+  // of a rating R, rising with deeper gear and flattening (balance.js
+  // stats.curves).
+  const curve = (c, r) => { const C = B.stats.curves[c]; return r > 0 ? C.max * r / (r + C.k) : 0; };
+  function derived(st = {}) {
+    const P = B.stats.per, sum = (a) => B.stats.order.reduce((t, k) => t + (P[k][a] || 0) * (st[k] || 0), 0);
+    return {
+      hp: B.hero.hp + sum('hp'), mp: B.hero.mp + sum('mp'),
+      hpRegen: B.hero.hpRegen + sum('hpRegen'), mpRegen: B.hero.mpRegen + sum('mpRegen'),
+      meleeX: sum('meleeX'), melee: Math.round(B.hero.melee * (1 + sum('meleeX'))), spellX: 1 + sum('spellX'), dodge: Math.min(B.stats.dodgeCap, curve('dodge', sum('dodge'))),
+      // Speed comes from Haste on gear (heroD); bare attributes give none.
+      speed: 1,
+    };
+  }
+  const freshStats = () => Object.fromEntries(B.stats.order.map((k) => [k, 0]));
+  const placed = (st) => B.stats.order.reduce((t, k) => t + (st[k] || 0), 0);
+  // The price of the next bought point, after `bought` of them.
+  const statPrice = (bought) => Math.round(B.stats.buy.first * Math.pow(B.stats.buy.x, bought));
+  // A hero at full health and mana for these attributes.
+  function freshHero(stats = freshStats()) {
+    const D = derived(stats);
+    return { x: 0, y: 0, hp: D.hp, mp: D.mp, stats: { ...stats }, gold: 0, gear: {}, pack: {}, bag: [] };
+  }
+  const freshRun = () => ({ xp: 0, kills: 0, deepest: 1, turns: 0 });
+  const litChance = (depth) => Math.max(B.sight.litMin, B.sight.lit - B.sight.litFall * (depth - 1));
+
+  // Rooms placed at random without touching, joined in a chain by L-shaped
+  // corridors plus one extra join for a loop. The hero arrives on the up
+  // stairs (or, coming up from below, on the down stairs); the down stairs
+  // are in the room furthest from the arrival.
+  //   hero, run: carried from the level before (health, mana, experience).
+  //   arrive: 'up' (came down) or 'down' (came up).
+  //   opts (test 14): dungeon, its id (the Trial by default); captive, the
+  //     Trial's bottom has the captive merchant, not a bare portal (until he
+  //     is freed: then he is in town); town, a town exists, so the top
+  //     level's up stairs lead to it.
+  function newLevel(seed, depth, mastery, hero = freshHero(), run = freshRun(), arrive = 'up', opts = {}) {
+    const id = B.dungeons[opts.dungeon] ? opts.dungeon : 'trial', dg = DG(id), r = rng(seed), L = { ...B.level, ...(dg.level || {}) }, { w, h } = L;
+    for (let tries = 0; tries < 200; tries++) {
+      const walls = new Uint8Array(w * h).fill(1), roomOf = new Int16Array(w * h).fill(-1), rooms = [];
+      const want = ri(r, L.rooms[0], L.rooms[1]);
+      for (let a = 0; a < Math.max(300, 40 * want) && rooms.length < want; a++) {
+        const rw = ri(r, L.roomW[0], L.roomW[1]), rh = ri(r, L.roomH[0], L.roomH[1]);
+        const x = ri(r, 1, w - rw - 1), y = ri(r, 1, h - rh - 1);
+        if (rooms.some((o) => x < o.x + o.w + 2 && o.x < x + rw + 2 && y < o.y + o.h + 2 && o.y < y + rh + 2)) continue;
+        rooms.push({ x, y, w: rw, h: rh, lit: r() < litChance(depth) });
+      }
+      if (rooms.length < L.rooms[0]) continue;
+      rooms.sort((a, b) => a.x - b.x);
+      rooms.forEach((o, i) => {
+        for (let y = o.y - 1; y <= o.y + o.h; y++) for (let x = o.x - 1; x <= o.x + o.w; x++) if (roomOf[y * w + x] < 0) roomOf[y * w + x] = i;
+        for (let y = o.y; y < o.y + o.h; y++) for (let x = o.x; x < o.x + o.w; x++) walls[y * w + x] = 0;
+      });
+      const mid = (o) => [Math.floor(o.x + o.w / 2), Math.floor(o.y + o.h / 2)];
+      const dig = (a, b) => {
+        let [x, y] = mid(a); const [tx, ty] = mid(b), hFirst = r() < 0.5;
+        const go = (axis) => {
+          if (axis === 'x') while (x !== tx) { x += Math.sign(tx - x); walls[y * w + x] = 0; }
+          else while (y !== ty) { y += Math.sign(ty - y); walls[y * w + x] = 0; }
+        };
+        go(hFirst ? 'x' : 'y'); go(hFirst ? 'y' : 'x');
+      };
+      for (let i = 1; i < rooms.length; i++) dig(rooms[i - 1], rooms[i]);
+      dig(rooms[ri(r, 0, rooms.length - 1)], rooms[ri(r, 0, rooms.length - 1)]);
+
+      const s = {
+        w, h, walls, roomOf, rooms, depth, dungeon: id, mastery, hero, run, mons: [], turn: 0, over: null, go: null,
+        stairs: { up: null, down: null }, seen: new Uint8Array(w * h), vis: new Uint8Array(w * h), rand: rng(seed ^ 0x9e3779b9),
+      };
+      // Arrival room: the leftmost; the down stairs: the room furthest away.
+      const start = rooms[0], sm = mid(start), d = dist(s, sm[0], sm[1]);
+      const far = rooms.slice(1).sort((a, b) => d[mid(b)[1] * w + mid(b)[0]] - d[mid(a)[1] * w + mid(a)[0]])[0];
+      if (!isFinite(d[mid(far)[1] * w + mid(far)[0]])) continue;
+      const inside = (o) => [ri(r, o.x, o.x + o.w - 1), ri(r, o.y, o.y + o.h - 1)];
+      // The bottom level: where the stairs down would be, a portal to town;
+      // or the captive merchant, who opens it when you reach him; or
+      // nothing, with the boss in that room, whose death opens it.
+      const bottom = depth >= dg.bottom, bossRoom = bottom && dg.boss ? far : null;
+      if (!bottom) s.stairs.down = inside(far);
+      else if (bossRoom) s.bossAt = inside(far);
+      else if (dg.end === 'captive' && opts.captive) { const [cx_, cy_] = inside(far); s.captive = { x: cx_, y: cy_, who: 'merchant' }; }
+      else s.portal = inside(far);
+      // Up stairs: back a level; on the top level, to town once there is one.
+      if (depth > dg.top || opts.town) s.stairs.up = sm;
+      // The merchant: a room of his own, neither the arrival room nor the
+      // stairs room, so he is a stop on the way and not the way itself.
+      const sideRooms = rooms.filter((o) => o !== start && o !== far && isFinite(d[mid(o)[1] * w + mid(o)[0]]));
+      if (dg.merchant.includes(depth) && sideRooms.length) {
+        // A corner: corridors run through rooms' middles, never their corners.
+        const room = sideRooms[ri(r, 0, sideRooms.length - 1)], mx = room.x, my = room.y;
+        s.merchant = { x: mx, y: my, room: rooms.indexOf(room) };
+      }
+      // A waystone (test 14): in a side room, not the merchant's. Touched,
+      // the line keeps this depth as an entry; on it, Enter goes to town.
+      if (dg.waypoints.includes(depth)) {
+        const wr = sideRooms.filter((o) => !(s.merchant && rooms.indexOf(o) === s.merchant.room));
+        const room = wr.length ? wr[ri(r, 0, wr.length - 1)] : start;
+        s.waystone = [Math.floor(room.x + room.w / 2), Math.floor(room.y + room.h / 2)];
+        if (room === start && s.waystone[0] === sm[0] && s.waystone[1] === sm[1]) s.waystone[0] = room.x;
+      }
+      // A captive (Tom, 2026-12-16: the Blacksmith on the Warrens' depth 25): a
+      // corner of a side room, not the merchant's or the waystone's, until
+      // the line has reached them once.
+      const who = dg.captives && dg.captives[depth];
+      if (who && !(opts.rescued || {})[who]) {
+        const inRoom = (o, p) => p && p[0] >= o.x && p[0] < o.x + o.w && p[1] >= o.y && p[1] < o.y + o.h;
+        const cr = sideRooms.filter((o) => !(s.merchant && rooms.indexOf(o) === s.merchant.room) && !inRoom(o, s.waystone));
+        const room = cr.length ? cr[ri(r, 0, cr.length - 1)] : sideRooms[0] || far;
+        s.captive = { x: room.x + room.w - 1, y: room.y + room.h - 1, who };
+      }
+      const here = arrive === 'down' ? (s.stairs.down || s.portal) : sm, hereRoom = arrive === 'down' ? far : start;
+      hero.x = here[0]; hero.y = here[1];
+
+      // Monsters: kinds by weight, never in the arrival room early on.
+      const wt = Object.entries(weightsAt(id, depth));
+      const pick = () => { let t = r() * wt.reduce((x, [, v]) => x + v, 0); for (const [k, v] of wt) if ((t -= v) < 0) return k; return wt[0][0]; };
+      // The arrival room's share is of an unscaled level's count: on the
+      // Warrens' x2.5, a 25% share put 2.5 times the monsters in the room
+      // you arrive in, 15.5 on depth 22 and up to 34 (Tom, 2026-12-16:
+      // "this is insane", going up and down for a quieter room).
+      const startChance = depth > B.spawn.safeUntil ? Math.min(B.spawn.startRoomMax, B.spawn.startRoom * (depth - B.spawn.safeUntil)) / L.monsters : 0;
+      const n = Math.round((B.spawn.base + B.spawn.per * depth) * L.monsters);
+      const clear = (x, y) => !monAt(s, x, y) && !(x === hero.x && y === hero.y) && euclid({ x, y }, hero) >= 3
+        && ![s.stairs.up, s.stairs.down, s.portal, s.waystone, s.bossAt].some((st) => st && st[0] === x && st[1] === y)
+        && !(s.merchant && euclid({ x, y }, s.merchant) < 3) && !(s.captive && euclid({ x, y }, s.captive) < 2);
+      // A pack (test 10) arrives whole in one room and uses packSlots of
+      // the level's count, so a floor of jackals is not wall-to-wall. The
+      // boss's room is left to the boss and his escort.
+      let inStart = 0;
+      for (let used = 0; used < n;) {
+        const k = pick(), T = B.monsters[k], size = T.pack ? ri(r, T.pack[0], T.pack[1]) : 1;
+        used += T.pack ? B.spawn.packSlots : 1;
+        const others = rooms.filter((o) => o !== hereRoom && o !== bossRoom && !(s.merchant && rooms.indexOf(o) === s.merchant.room));
+        // The other room is drawn only when needed, as before the cap, so a
+        // level that never meets the cap is the same level it was.
+        const room = r() < startChance && inStart + size <= B.spawn.startRoomCap ? hereRoom : others[ri(r, 0, others.length - 1)];
+        if (room === hereRoom) inStart += size;
+        for (let placed = 0, t = 0; placed < size && t < 30 * size; t++) {
+          const [x, y] = inside(room);
+          if (!clear(x, y)) continue;
+          s.mons.push(mon(k, x, y, depth, payOf(id)));
+          placed++;
+        }
+      }
+      // The boss (test 14), asleep where the portal will open, his escort
+      // round him at the pack guards' strength.
+      if (bossRoom) {
+        const [bx, by] = s.bossAt, boss = mon(dg.boss.k, bx, by, depth);
+        s.mons.push(boss);
+        const want = ri(r, dg.boss.n[0], dg.boss.n[1]);
+        for (let placed = 0, t = 0; placed < want && t < 80; t++) {
+          const [x, y] = inside(bossRoom);
+          if (!clear(x, y)) continue;
+          const m = mon(dg.boss.escort, x, y, depth, payOf(id));
+          m.hp = m.max = Math.round(m.hp * I.pack.hp); m.xp = Math.round(m.xp * I.pack.xp); m.escort = true;
+          s.mons.push(m); placed++;
+        }
+      }
+      // Gold lying about, in rooms other than the arrival room.
+      s.piles = [];
+      const nPiles = ri(r, B.gold.piles[0], B.gold.piles[1]);
+      for (let i = 0; i < nPiles; i++) {
+        const others = rooms.filter((o) => o !== hereRoom), [x, y] = inside(others[ri(r, 0, others.length - 1)]);
+        if (s.piles.some((p) => p.x === x && p.y === y) || (s.merchant && s.merchant.x === x && s.merchant.y === y) || (s.captive && s.captive.x === x && s.captive.y === y)) continue;
+        s.piles.push({ x, y, n: Math.max(1, Math.round(B.gold.pile * depth * (0.5 + r()))) });
+      }
+      // Loot (test 12): on half the levels, one item lying about.
+      s.loot = [];
+      if (r() < B.items.drop.floor) {
+        const others = rooms.filter((o) => o !== hereRoom), [x, y] = inside(others[ri(r, 0, others.length - 1)]);
+        if (!(s.merchant && s.merchant.x === x && s.merchant.y === y) && !(s.captive && s.captive.x === x && s.captive.y === y)) s.loot.push({ x, y, item: makeItem(r, depth) });
+      }
+      // Items per floor (2026-12-17): the dungeon's itemsPerFloor shared
+      // among this floor's monsters by weight (an ordinary kill `item`, a
+      // big one its own `drop`), the boss outside it (his rare is his own).
+      // s.itemShare scales each kill's chance; a level from an older save
+      // has none and keeps the old per-kill chance (1).
+      // Elites (2026-12-19): perLevel x the dungeon's density, chosen among
+      // the ordinary monsters (never a boss or his escort). Chosen last,
+      // so the rest of a level is the level it was before them.
+      if (dg.elites !== false && B.elites) {
+        const E = B.elites, pool = s.mons.filter((m) => !MT(m).boss && !m.escort), traits = Object.keys(E.traits);
+        for (let ne = Math.floor(E.perLevel * L.monsters + r()); ne > 0 && pool.length; ne--) {
+          const m = pool.splice(ri(r, 0, pool.length - 1), 1)[0], T = MT(m);
+          const ok = traits.filter((x) => !(x === 'frost' && T.aura) && !(x === 'unseen' && T.lurks));
+          m.elite = ok[ri(r, 0, ok.length - 1)];
+          if (m.elite === 'soul') m.drain = Math.round(E.traits.soul.drain * scale(depth));
+          m.hp = m.max = Math.round(m.hp * E.hp); m.dmg = Math.round(m.dmg * E.dmg);
+          m.xp = Math.round(m.xp * E.xp); m.gold = Math.round(m.gold * E.gold);
+        }
+      }
+      const wsum = s.mons.reduce((t, m) => t + (MT(m).boss || m.elite ? 0 : (MT(m).drop != null ? MT(m).drop : I.drop.item)), 0);
+      // An elite's item comes on top of the floor's budget (Tom, 2026-12-19,
+      // after playing the Vale with it inside: "I think the item budget is
+      // low. I think elites will add onto the loot budget because they're
+      // more optional that someone may run away from"). The ordinary
+      // kills share the whole budget, as before elites.
+      s.itemShare = dg.itemsPerFloor != null && wsum > 0 ? dg.itemsPerFloor / wsum : 1;
+      // Scrolls of Mapping per floor (2026-12-18): scrollsPerFloor shared
+      // evenly among the floor's monsters, the boss aside.
+      const nb = s.mons.filter((m) => !MT(m).boss).length;
+      s.scrollShare = nb ? I.drop.scrollsPerFloor / nb : 0;
+      run.deepest = Math.max(run.deepest, depth);
+      view(s);
+      return s;
+    }
+    throw new Error('no level fits');
+  }
+
+  // What the hero sees: tiles in sight within the torch's light, and every
+  // tile of a lit room in sight. Everything once seen stays on the map.
+  // Light carried: the torch, plus Ember Light while it lasts (and lamps
+  // and the light affix, later: they all add).
+  // Ice Armor 1's shell: a flat part and a share of max health (balance.js
+  // spells.ice), read when it is cast, so Constitution and gear grow it.
+  const iceShell = (H, sp) => Math.round(sp.flat + sp.absorb * heroD(H).hp);
+  const lightOf = (H) => B.sight.torch + ((H.buffs && H.buffs.light) ? H.buffs.light.plus : 0) + (kit(H).light || 0);
+  // Sense Monsters: every monster within its radius, through walls.
+  const sensed = (s) => { const b = s.hero.buffs && s.hero.buffs.sense; return b ? s.mons.filter((m) => euclid(m, s.hero) <= b.radius + 0.5) : []; };
+  function view(s) {
+    const H = s.hero, vis = s.vis, reach = Math.max(lightOf(H), B.sight.infra) + 0.5;
+    vis.fill(0);
+    for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
+      const i = y * s.w + x, ro = s.roomOf[i], lit = ro >= 0 && s.rooms[ro].lit;
+      if (!lit && Math.hypot(x - H.x, y - H.y) > reach) continue;
+      if (los(s, H.x, H.y, x, y)) { vis[i] = 1; s.seen[i] = 1; }
+    }
+  }
+  const sees = (s, x, y) => s.vis[y * s.w + x] === 1;
+  // A monster you see: on a tile you see, and, for one that lurks (the
+  // snow lurker, 2026-12-19), found: beside you now or once, or hit by
+  // anything. Being beside you finds it for good (the one side effect
+  // here, so every caller agrees). Sense Monsters shows a lurker anyway
+  // (sensed() goes by distance alone): that is its counter.
+  const seesMon = (s, m) => sees(s, m.x, m.y) && (!MT(m).lurks || m.found || (cheb(m, s.hero) <= 1 && (m.found = true)));
+
+  // ---- combat ----
+  // Waking: the monster, and every sleeper within shout range of it.
+  // How near a sleeping monster notices you: its notice range, less
+  // Stalk's cut (assassination) while it lasts, never under Stalk's floor;
+  // never a boss's. (Mist Shroud's mist cut it too, until it was retired,
+  // 2026-12-19; a saved monster's leftover `hazed` is ignored.)
+  const noticeOf = (m, H) => {
+    const st = H && H.buffs && H.buffs.stalk && !MT(m).boss ? H.buffs.stalk.cut : 0;
+    return st ? Math.max(B.spells.stalk.floor, MT(m).detect - st) : MT(m).detect;
+  };
+  // Unaware (Exploit's weakness): asleep, or woken and not yet acted
+  // (`idle`, cleared by its first action). A monster notices you in the
+  // monster turn after you step within range and spends that turn noticing,
+  // so the strike in your next move is the ambush. Bosses never are.
+  const unaware = (m) => !MT(m).boss && (!m.awake || !!m.idle);
+  // What Exploit counts on a monster, one each, however many burns. Heavy
+  // and bosses count once between them: the big ones are its prey.
+  const weaknesses = (m) => [unaware(m) && 'unaware', (MT(m).boss || MT(m).heavy) && (MT(m).boss ? 'a boss' : 'heavy'),
+    m.burns && m.burns.length && 'burning', m.chill > 0 && 'chilled', m.crippled > 0 && 'crippled',
+    m.frozen > 0 && 'frozen', m.kindled > 0 && 'kindled', m.shocked && 'shocked'].filter(Boolean);
+  // Your dodge now: Dexterity's and gear's, plus Stalk's, inside the cap.
+  const dodgeOf = (H) => Math.min(B.stats.dodgeCap, heroD(H).dodge + (H.buffs && H.buffs.stalk ? H.buffs.stalk.dodge : 0));
+  function wake(s, m, ev, fresh) {
+    if (m.awake) return;
+    m.awake = true; m.fresh = fresh; m.idle = true;
+    if (seesMon(s, m)) ev.push({ t: 'warn', msg: `The ${MT(m).name} notices you!` });
+    // A quiet monster (shocked, or silenced by Static Shock) wakes alone.
+    if (m.quiet) return;
+    for (const o of s.mons) if (!o.awake && euclid(o, m) <= B.shout) {
+      o.awake = true; o.fresh = true; o.idle = true;
+      ev.push({ t: 'warn', msg: seesMon(s, o) ? `Its cry wakes the ${MT(o).name}.` : 'A cry; something stirs in the dark.' });
+    }
+  }
+
+  // school: the school of the spell that struck, for an epic's drain.
+  function hurt(s, m, dmg, ev, src, note, school) {
+    // A frost shaman's ward (2026-12-19) soaks what lands, from any school.
+    if (m.ward > 0 && dmg > 0) { const w = Math.min(m.ward, dmg); m.ward -= w; dmg -= w; note = [note, m.ward > 0 ? `ice took ${w}, ${m.ward} left` : `ice took ${w} and shattered`].filter(Boolean).join('; '); }
+    m.hp -= dmg; m.found = true; wake(s, m, ev, false);
+    ev.push({ t: 'hit', msg: `${src} hits the ${MT(m).name} for ${dmg}${note ? ` (${note})` : ''}.` });
+    if (m.hp <= 0) {
+      s.mons.splice(s.mons.indexOf(m), 1);
+      // A splitting elite: its kind, ordinary, at half an ordinary one's
+      // health, on free tiles beside where it fell, awake.
+      const sp = MT(m).split;
+      for (let i = 0, made = 0; sp && made < sp && i < N8.length; i++) {
+        const x = m.x + N8[i][0], y = m.y + N8[i][1];
+        if (wall(s, x, y) || monAt(s, x, y) || iceAt(s, x, y) || (x === s.hero.x && y === s.hero.y)) continue;
+        const o = mon(m.k, x, y, s.depth, payOf(s.dungeon));
+        o.hp = o.max = Math.max(1, Math.round(o.hp / 2)); o.xp = Math.round(o.xp / 2); o.gold = Math.round(o.gold / 2);
+        o.awake = true; o.fresh = true; o.found = true; s.mons.push(o); made++;
+      }
+      if (sp) ev.push({ t: 'warn', msg: `The ${MT(m).name} splits apart as it dies!` });
+      s.run.xp += m.xp; s.run.kills++; s.hero.gold = (s.hero.gold || 0) + m.gold;
+      const H = s.hero, drain = school && kit(H)[school + 'Drain'], max = heroD(H).mp;
+      const back = drain ? +Math.min(max - H.mp, drain * max).toFixed(1) : 0;
+      if (back > 0) H.mp = +(H.mp + back).toFixed(1);
+      ev.push({ t: 'good', msg: `The ${MT(m).name} dies. +${m.xp} experience${m.gold ? `, +${m.gold} gold` : ''}${back > 0 ? `, +${back} mana` : ''}.` });
+      // The boss's death opens the way out where he fell (test 14).
+      if (MT(m).boss) {
+        s.portal = [m.x, m.y]; s.bossDown = true;
+        ev.push({ t: 'r-rare', msg: 'Where he fell, the air tears open: a portal to town.' });
+      }
+      drops(s, m, ev);
+    }
+  }
+
+  // Can the hero cast at (x, y) right now? null if so, else why not. Tiles
+  // in the dark are fair targets (you may waste the mana). A 'self' spell
+  // needs no target at all. H.spells, when set, is what this character can
+  // cast (known, and of a school in use: the page decides it).
+  function castBlock(s, x, y, k) {
+    const H = s.hero, sp = spell(s.mastery, k);
+    if (H.spells && !H.spells.includes(k)) return `You cannot cast ${sp.name} now.`;
+    if (H.mp < castCost(s, k)) return 'Not enough mana.';
+    if (sp.fromIce && !iceShards(s).blocks.length) return 'No ice in a clear line to shatter.';
+    if (sp.kind === 'self' || sp.kind === 'area') return null;
+    // A thundercloud may hang over your own head: it strikes only monsters.
+    if (x === H.x && y === H.y && sp.travel !== 'cloud') return 'Not at yourself.';
+    // A cone (Flame Fan) is aimed by direction: any tile will do.
+    if (sp.travel === 'cone') return null;
+    if (wall(s, x, y)) return 'Not into a wall.';
+    if (euclid(H, { x, y }) > sp.range + 0.5) return 'Out of range.';
+    // A lobbed shell (Mortar) goes over walls, so it needs no line of
+    // sight: only ground you have seen, or a monster you sense. Not at
+    // your feet: it needs room to fall.
+    if (sp.travel === 'lob') {
+      if (euclid(H, { x, y }) < (sp.minRange || 0)) return 'Too close: a shell needs room to fall.';
+      if (!s.seen[y * s.w + x] && !sensed(s).some((m) => m.x === x && m.y === y)) return 'You do not know that ground.';
+      return null;
+    }
+    if (!los(s, H.x, H.y, x, y)) return 'No line of sight.';
+    // Shadow Leap (shadow II) strikes what it meets, or only moves you: a
+    // tile with no monster on it must be ground you know, as for Blink.
+    if (sp.travel === 'leap') {
+      if (!monAt(s, x, y) && !s.seen[y * s.w + x]) return 'You do not know that ground.';
+      const L = leapPath(s, x, y);
+      if (!L.hit && L.land[0] === H.x && L.land[1] === H.y) return 'Something is in the way.';
+      return null;
+    }
+    if (sp.martial && !monAt(s, x, y)) return 'Nothing there to strike.';
+    if (sp.kind === 'move') {
+      // Floor you have explored, not only what the torch lights now: with
+      // a torch of 3, "lit now" made Blink 5 a Blink 3 in every corridor.
+      // The dark may hold something; blinking into it is refused, not
+      // fatal (a bump, as walking into it would be).
+      if (!s.seen[y * s.w + x]) return 'You do not know that ground.';
+      if (monAt(s, x, y) || iceAt(s, x, y) || (s.merchant && s.merchant.x === x && s.merchant.y === y) || (s.captive && s.captive.x === x && s.captive.y === y)) return 'Something is in the way.';
+    }
+    return null;
+  }
+
+  // Where a spell cast at tile (x, y) goes, and what it strikes. Nothing is
+  // changed: the page asks this too, to preview a cast on hover.
+  //   travel 'line' (Arcane Bolt): flies through the tile and on, to the end
+  //     of its range, and stops at the first monster or wall.
+  //   travel 'tile' (Frost Shard): flies to the tile, stopping early only at
+  //     a monster in the way, and bursts there.
+  // Splash is a circle around the impact (radius splash + 0.5, so 1 is the
+  // eight neighbours and 2 a rounded 5x5) and reaches whatever the impact
+  // point can see: round a pillar the hero cannot see past.
+  // A cone's tiles (Flame Fan): within `length` of you (a tile counts
+  // within length + 0.5) and 45 degrees of the line to (x, y), in a clear
+  // line from you, not walls. Aimed along an axis, 3 long is 11 tiles and
+  // 4 long 20; along a diagonal a few more.
+  function coneTiles(s, sp, x, y) {
+    const H = s.hero, ax = x - H.x, ay = y - H.y, al = Math.hypot(ax, ay), r = sp.length + 0.5, out = [];
+    if (!al) return out;
+    for (let dy = -Math.ceil(r); dy <= Math.ceil(r); dy++) for (let dx = -Math.ceil(r); dx <= Math.ceil(r); dx++) {
+      const d = Math.hypot(dx, dy), px = H.x + dx, py = H.y + dy;
+      if (!d || d > r || (dx * ax + dy * ay) / (d * al) < Math.SQRT1_2 - 1e-9) continue;
+      if (px < 0 || py < 0 || px >= s.w || py >= s.h || wall(s, px, py) || !los(s, H.x, H.y, px, py)) continue;
+      out.push([px, py]);
+    }
+    return out;
+  }
+  function flight(s, k, x, y) {
+    const H = s.hero, sp = spell(s.mastery, k);
+    let tx = x, ty = y;
+    if (sp.travel === 'line') {
+      // A whole multiple of the aim keeps the line through the chosen tile.
+      const dx = x - H.x, dy = y - H.y, K = Math.ceil((sp.range + 1) / Math.hypot(dx, dy));
+      tx = H.x + dx * K; ty = H.y + dy * K;
+    }
+    // Lance (pierce): goes on through `pierce` monsters after the first,
+    // each one passed costing `falloff` of the damage. mult: what each
+    // struck monster takes of the full hit.
+    let end = [H.x, H.y], hit = null;
+    // Lightning (through): every monster on the line, to its end.
+    const through = [], room = sp.through ? Infinity : 1 + Math.round(sp.pierce || 0);
+    // Shadow Leap (shadow II): where you land, and the monster struck.
+    if (sp.travel === 'leap') {
+      const L = leapPath(s, x, y), by = leapAround(s, L.land, L.hit);
+      return { sp, end: L.hit ? [L.hit.x, L.hit.y] : L.land, hit: L.hit, struck: (L.hit ? [L.hit] : []).concat(by), mult: (L.hit ? [1] : []).concat(by.map(() => sp.around || 0)), land: L.land };
+    }
+    // A thundercloud (storm II): the circle under the tile aimed at, what
+    // is under it now (the page's preview; the strikes come later).
+    if (sp.travel === 'cloud') {
+      const tiles = [], r = sp.radius;
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (Math.hypot(dx, dy) <= r + 0.5 && !wall(s, x + dx, y + dy)) tiles.push([x + dx, y + dy]);
+      const struck = s.mons.filter((m) => euclid(m, { x, y }) <= r + 0.5);
+      return { sp, end: [x, y], hit: struck[0] || null, struck, mult: struck.map(() => 1), tiles };
+    }
+    // A cone (Flame Fan): every monster on its tiles, all at full.
+    if (sp.travel === 'cone') {
+      const tiles = coneTiles(s, sp, x, y), al = Math.hypot(x - H.x, y - H.y);
+      const struck = s.mons.filter((m) => tiles.some(([tx, ty]) => tx === m.x && ty === m.y));
+      return { sp, end: [Math.round(H.x + (x - H.x) / al * sp.length), Math.round(H.y + (y - H.y) / al * sp.length)], hit: struck[0] || null, struck, mult: struck.map(() => 1), tiles };
+    }
+    // Lobbed (Mortar): over everything, onto the tile aimed at.
+    if (sp.travel === 'lob') { end = [x, y]; hit = monAt(s, x, y) || null; }
+    else for (const [px, py] of line(H.x, H.y, tx, ty).slice(1)) {
+      if (wall(s, px, py) || Math.hypot(px - H.x, py - H.y) > sp.range + 0.5) break;
+      end = [px, py];
+      const m = monAt(s, px, py);
+      if (m) { through.push(m); hit = hit || m; if (through.length >= room) break; }
+    }
+    const at = { x: end[0], y: end[1] };
+    let struck, mult;
+    if (sp.splash) {
+      struck = s.mons.filter((m) => euclid(m, at) <= sp.splash + 0.5 && los(s, at.x, at.y, m.x, m.y));
+      // ring: what the tiles round the impact take of the hit (Mortar,
+      // half); the tile it lands on takes it all. Without it, all alike.
+      mult = struck.map((m) => sp.ring && (m.x !== at.x || m.y !== at.y) ? sp.ring : 1);
+    } else {
+      struck = through;
+      mult = through.map((m, i) => Math.pow(1 - (sp.falloff || 0), i));
+    }
+    return { sp, end, hit, struck, mult };
+  }
+
+  // ---- schools (test 9) ----
+  const schoolOf = (k) => B.spells[k].school;
+  // Every spell a school teaches, across its books (tier 1, then tier 2).
+  const schoolSpells = (c) => [...B.schools[c].spells, ...((B.schools[c].tier2 || {}).spells || [])];
+  // The utility spells that learn from spell k's hits: the 'self' spells
+  // of its school that this hero can cast.
+  // Utility: cast on yourself ('self') or moving you ('move', Blink).
+  const isUtility = (k) => B.spells[k].kind === 'self' || B.spells[k].kind === 'move';
+  const learners = (s, k) => (s.hero.spells || SPELLS).filter((u) => u !== k && isUtility(u) && schoolOf(u) === schoolOf(k));
+  function addHit(s, k, ev) {
+    const M = s.mastery[k], had = earned(M);
+    // Quick study: a hit teaches more than one (fractions kept, so x1.15
+    // is not lost to rounding; the page shows whole hits).
+    M.hits = (M.hits || 0) + learnX();
+    if (earned(M) > had) ev.push({ t: 'good', msg: `Mastery point ${earned(M)} of ${B.mastery.pool}: ${B.spells[k].name} can grow.` });
+  }
+
+  // What a monster takes from a fire spell: Kindled makes it more.
+  const fireX = (m, sp) => sp.school === 'fire' && m.kindled > 0 ? 1 + m.kindleX : 1;
+
+  // A utility spell on yourself: Sense Monsters, Ember Light, Ice Armor. A
+  // fresh cast replaces what is left of the last one, never adds to it.
+  function selfCast(s, k, sp, ev) {
+    const H = s.hero, bf = H.buffs = H.buffs || {};
+    if (k === 'sense') { bf.sense = { left: Math.round(sp.duration), radius: sp.radius }; ev.push({ t: 'good', msg: `You sense every monster within ${sp.radius} tiles, for ${Math.round(sp.duration)} moves.` }); }
+    else if (k === 'ember') { bf.light = { left: Math.round(sp.duration), plus: sp.light }; ev.push({ t: 'good', msg: `An ember light: you see ${sp.light} tiles further, for ${Math.round(sp.duration)} moves.` }); }
+    else if (k === 'field') {
+      // Fill every empty tile around you; renew the blocks already there.
+      // Ice Burst's arms (cold II) carry the ring out along the 8
+      // directions, a tile a level: a snowflake. An arm stops at a wall;
+      // a monster's tile is skipped, the arm going on past it.
+      const left = Math.round(sp.melt), hits = Math.round(sp.blows), I = s.ice = s.ice || [], arms = armsOf(s);
+      let raised = 0, renewed = 0, chilled = 0;
+      for (const [dx, dy] of N8) for (let d = 1; d <= arms; d++) {
+        const x = H.x + dx * d, y = H.y + dy * d, b = iceAt(s, x, y);
+        if (wall(s, x, y)) break;
+        if (b) { b.left = left; b.hits = hits; renewed++; continue; }
+        if (monAt(s, x, y) || (s.captive && s.captive.x === x && s.captive.y === y) || (s.merchant && s.merchant.x === x && s.merchant.y === y)) continue;
+        I.push({ x, y, left, hits }); raised++;
+      }
+      for (const m of s.mons) {
+        if (!m.awake || cheb(m, H) !== 1 || !resist(m, 1, 'cold').effect) continue;
+        m.chill = Math.max(m.chill || 0, sp.chill); chilled++;
+      }
+      ev.push({ t: 'good', msg: `Ice rises around you: ${raised} block${raised === 1 ? '' : 's'}${renewed ? `, ${renewed} renewed` : ''}, for ${left} turns; ${hits} blows smash one.${chilled ? ` ${chilled === 1 ? 'The one' : `The ${chilled}`} beside you ${chilled === 1 ? 'is' : 'are'} chilled.` : ''}` });
+    }
+    else if (k === 'aura') {
+      // A recast replaces the last: its share and multiplier as mastered now.
+      bf.aura = { left: Math.round(sp.duration), x: +(1 + sp.x).toFixed(3), reserve: +sp.reserve.toFixed(3) };
+      H.mp = Math.min(H.mp, heroD(H).mp);
+      ev.push({ t: 'good', msg: `A mana aura: your spells do ${Math.round(sp.x * 1000) / 10}% more, and ${Math.round(sp.reserve * 100)}% of your mana is held back, for ${bf.aura.left} moves.` });
+    }
+    else if (k === 'fireHeart') {
+      bf.heart = { left: Math.round(sp.duration), save: +sp.save.toFixed(3), hot: +sp.hot.toFixed(3) };
+      ev.push({ t: 'good', msg: `A fire heart: fire spells cost ${Math.round(sp.save * 100)}% less and do ${Math.round(sp.hot * 100)}% more damage, for ${bf.heart.left} moves.` });
+    }
+    else if (k === 'ice2') {
+      bf.ice2 = { left: Math.round(sp.duration), armour: Math.round(sp.armour), radius: Math.round(sp.radius), chill: Math.round(sp.chill) };
+      ev.push({ t: 'good', msg: `Ice armor 2: +${bf.ice2.armour} armour, and a frost aura chills every monster within ${bf.ice2.radius} tile${bf.ice2.radius > 1 ? 's' : ''} of you, for ${bf.ice2.left} moves.` });
+    }
+    else if (k === 'ice') { const n = iceShell(H, sp); bf.ice = { left: Math.round(sp.duration), absorb: n, max: n }; ev.push({ t: 'good', msg: `Ice armor: the next ${n} damage is soaked, for ${Math.round(sp.duration)} moves.` }); }
+    else if (k === 'stalk') {
+      bf.stalk = { left: Math.round(sp.duration), cut: Math.round(sp.cut), dodge: sp.dodge };
+      ev.push({ t: 'good', msg: `You move quietly: sleeping monsters notice you ${bf.stalk.cut} tiles nearer (never at your side), and you dodge ${Math.round(sp.dodge * 100)}% more, for ${bf.stalk.left} moves.` });
+    }
+    else if (k === 'counter') {
+      bf.counter = { left: Math.round(sp.duration), power: +sp.power.toFixed(3), spread: sp.spread };
+      ev.push({ t: 'good', msg: `Your blade answers: every blow you dodge beside you is struck back at ${Math.round(sp.power * 100)}% of your weapon, for ${bf.counter.left} moves.` });
+    }
+    else if (k === 'bridge') {
+      // A recast replaces the last, as Mana Aura's does.
+      bf.bridge = { left: Math.round(sp.duration), share: +sp.share.toFixed(3), reserve: +sp.reserve.toFixed(3) };
+      H.mp = Math.min(H.mp, heroD(H).mp);
+      const st = heroD(H).stats;
+      ev.push({ t: 'good', msg: `A whetted mind: Strength and Intelligence each count as at least ${Math.round(sp.share * 100)}% of the other (now ${st.str} and ${st.int}), and ${Math.round(sp.reserve * 100)}% of your mana is held back, for ${bf.bridge.left} moves.` });
+    }
+    else if (k === 'tailwind') {
+      bf.tailwind = { left: Math.round(sp.duration), astray: +sp.astray.toFixed(3) };
+      ev.push({ t: 'good', msg: `A tailwind: a step costs you half a turn, and ${Math.round(sp.astray * 100)}% of arrows go astray, for ${bf.tailwind.left} moves.` });
+    }
+    view(s);
+  }
+
+  // What Mana Aura multiplies a spell's damage by (1 without it).
+  const auraX = (H) => (H && H.buffs && H.buffs.aura && H.buffs.aura.x) || 1;
+  // A spell's damage multiplier: Intelligence, the school's gear, the aura.
+  const spellMult = (H, school) => (heroD(H).spellX + (kit(H)[school + 'X'] || 0)) * auraX(H);
+
+  // Thundercloud (storm II): one at a time; a recast moves it and renews
+  // it. `clock` banks the turns as they pass (a Tailwind step is half).
+  // It strikes the moment it is cast (Tom, 2026-12-19: "when it is
+  // summoned, it immediately fires"), and that strike is its first turn:
+  // the cast's own turn banks no time (`skip`), so it is never two strikes
+  // on one turn and the strikes over its life are as many as before, only
+  // the first one sooner. Before, the first came when the clock reached a
+  // whole turn, at the end of the cast's turn if the cast took one, but a
+  // hasted cast takes less, and then nothing fell until a later action.
+  // A recast every turn is still a strike a turn, now at the cast.
+  function cloudCast(s, k, a, ev) {
+    const H = s.hero, sp = spell(s.mastery, k), moved = !!s.cloud;
+    H.mp -= castCost(s, k);
+    s.cloud = { x: a.x, y: a.y, left: Math.round(sp.turns), clock: 0, skip: true };
+    ev.push({ t: 'splash', at: [a.x, a.y], r: sp.radius, color: sp.color });
+    ev.push({ t: 'good', msg: `${moved ? 'The thundercloud moves' : 'A thundercloud gathers'}${a.x === H.x && a.y === H.y ? ' over your head' : ''}: up to ${sp.strikes || 1} strikes a turn under it, each on a different monster, for ${s.cloud.left} turns.` });
+    s.cloud.left--; cloudStrike(s, ev);
+  }
+  // Each whole turn that passes: one strike on a monster under the cloud
+  // (within radius + 0.5, Explosion's circle; walls do not shelter, the
+  // strike comes from above), at random, and a turn off its life. No shock (Tom: more than
+  // one source of it multiplies a small chance into a lock). A turn with
+  // nothing under it is still spent.
+  function cloudTurn(s, ev, t) {
+    const c = s.cloud;
+    if (!c) return;
+    // The cast's own turn was its first strike (cloudCast): bank nothing.
+    if (c.skip) { delete c.skip; } else c.clock += t;
+    while (c.clock >= 1 - 1e-9 && c.left > 0 && s.cloud) {
+      c.clock -= 1; c.left--;
+      cloudStrike(s, ev);
+    }
+    if (c.left <= 0) { delete s.cloud; ev.push({ t: 'muted', msg: 'The thundercloud spends itself.' }); }
+  }
+  // A turn's strikes: up to `strikes` different monsters under the cloud,
+  // drawn at random, each struck once (2026-12-20; one before). A lone
+  // monster takes one, as it always did. A mastery hit for each, as every
+  // other spell counts one for each monster it strikes.
+  function cloudStrike(s, ev) {
+    const c = s.cloud, H = s.hero, sp = spell(s.mastery, 'cloud'), X = spellMult(H, sp.school), pi = pierceOf(H, sp.school);
+    const under = s.mons.filter((m) => euclid(m, c) <= sp.radius + 0.5);
+    for (let n = 0; n < (sp.strikes || 1) && under.length; n++) {
+      const m = under.splice(Math.floor(s.rand() * under.length), 1)[0];
+      if (m.hp <= 0) continue;
+      ev.push({ t: 'bolt', from: [m.x, m.y - 2], to: [m.x, m.y], color: sp.color });
+      const raw = Math.max(1, Math.round((sp.power + (s.rand() * 2 - 1) * sp.spread) * X));
+      const rs = resist(m, raw, sp.school, pi);
+      hurt(s, m, rs.dmg, ev, 'The thundercloud', rs.note, sp.school);
+      addHit(s, 'cloud', ev);
+      for (const u of learners(s, 'cloud')) addHit(s, u, ev);
+    }
+  }
+
+  // Frozen Field's arms (cold II): Ice Burst's, if this hero knows it; the
+  // Field's own ring (1) otherwise.
+  const armsOf = (s) => {
+    const H = s.hero;
+    return s.mastery.iceBurst && (!H.spells || H.spells.includes('iceBurst')) ? Math.round(spell(s.mastery, 'iceBurst').arms) : 1;
+  };
+  // What Ice Burst would do now: the blocks in a clear line from you, and
+  // every monster beside one (once, however many touch it). Castable
+  // only with some. A clear line, not sight: walls block it, the dark does
+  // not, as Explosion. "In sight" left a snowflake's diagonal tips (4.2
+  // tiles out) unburst past a 3-tile torch (found in the browser).
+  function iceShards(s) {
+    const H = s.hero, blocks = (s.ice || []).filter((b) => los(s, H.x, H.y, b.x, b.y));
+    return { blocks, struck: s.mons.filter((m) => blocks.some((b) => cheb(m, b) <= 1)) };
+  }
+  // Ice Burst (cold II): the blocks shatter, the fort is spent, and each
+  // monster beside one takes the hit and is chilled.
+  function shatter(s, k, ev) {
+    const H = s.hero, sp = spell(s.mastery, k), X = spellMult(H, sp.school), pi = pierceOf(H, sp.school);
+    const { blocks, struck } = iceShards(s);
+    H.mp -= castCost(s, k);
+    s.ice = s.ice.filter((b) => !blocks.includes(b));
+    for (const b of blocks) ev.push({ t: 'splash', at: [b.x, b.y], r: 1, color: sp.color });
+    ev.push({ t: 'good', msg: `Your ice bursts: ${blocks.length} block${blocks.length === 1 ? '' : 's'} shatter${blocks.length === 1 ? 's' : ''}.` });
+    let chilled = 0;
+    for (const m of struck) {
+      const raw = Math.max(1, Math.round((sp.power + (s.rand() * 2 - 1) * sp.spread) * X));
+      const rs = resist(m, raw, sp.school, pi);
+      hurt(s, m, rs.dmg, ev, sp.name, rs.note, sp.school);
+      if (m.hp > 0 && rs.effect) { m.chill = Math.max(m.chill || 0, Math.round(sp.chill)); chilled++; }
+    }
+    if (chilled) ev.push({ t: 'hit', msg: `${chilled === 1 ? 'One is' : `${chilled} are`} chilled: half speed for ${Math.round(sp.chill)} turns.` });
+    if (!struck.length) ev.push({ t: 'warn', msg: 'The shards hit nothing.' });
+    for (let n = 0; n < struck.length; n++) {
+      addHit(s, k, ev);
+      for (const u of learners(s, k)) addHit(s, u, ev);
+    }
+  }
+  // Ice Volley (cold II): `shards` shards, one after another, at `first`
+  // (the monster its flight struck). A shard that finds its target dead
+  // flies on to the monster you can see (or sense) nearest where it fell,
+  // in range and a clear line. Shatter: a chilled monster takes `shatter` more, and
+  // every shard that lands chills. Returns every monster struck.
+  function volley(s, sp, first, ev) {
+    const H = s.hero, X = spellMult(H, sp.school), pi = pierceOf(H, sp.school), struck = [];
+    let cur = first, last = first;
+    for (let i = 0; i < Math.round(sp.shards); i++) {
+      if (cur.hp <= 0) {
+        // Seen or sensed, as any target may be (2026-12-17).
+        const known = sensed(s);
+        const next = s.mons.filter((o) => o.hp > 0 && (seesMon(s, o) || known.includes(o)) && euclid(o, H) <= sp.range + 0.5 && los(s, H.x, H.y, o.x, o.y));
+        if (!next.length) { ev.push({ t: 'muted', msg: `${Math.round(sp.shards) - i === 1 ? 'The last shard flies' : `${Math.round(sp.shards) - i} shards fly`} on and find nothing.` }); break; }
+        next.sort((a, b) => euclid(a, last) - euclid(b, last));
+        cur = next[0];
+      }
+      // The first shard's flight is already drawn (the cast's own bolt).
+      if (i) ev.push({ t: 'bolt', from: [H.x, H.y], to: [cur.x, cur.y], color: sp.color });
+      const m = cur, name = MT(m).name, brittle = m.chill > 0;
+      const raw = Math.max(1, Math.round((sp.power + (s.rand() * 2 - 1) * sp.spread) * X * (brittle ? 1 + sp.shatter : 1)));
+      const rs = resist(m, raw, sp.school, pi);
+      hurt(s, m, rs.dmg, ev, sp.name + (brittle ? ' (shatter)' : ''), rs.note, sp.school);
+      if (!struck.includes(m)) struck.push(m);
+      last = m;
+      if (m.hp > 0 && rs.effect) {
+        if (!(m.chill > 0)) ev.push({ t: 'hit', msg: `The ${name} is chilled: half speed for ${Math.round(sp.chill)} turns.` });
+        m.chill = Math.max(m.chill || 0, Math.round(sp.chill));
+      }
+    }
+    return struck;
+  }
+
+  // Explosion (arcane II): everything within `radius` that you can see is
+  // hit, the damage falling off with distance (full at 1, half at 2, a
+  // third at 3...), then pushed straight away from you, furthest first so
+  // the near ones have somewhere to go. A monster stopped by a wall, ice,
+  // another monster or the merchant takes `slam` of its hit again, and so
+  // does a monster it was knocked into.
+  function burst(s, k, ev) {
+    const H = s.hero, sp = spell(s.mastery, k), X = spellMult(H, sp.school), pi = pierceOf(H, sp.school);
+    H.mp -= castCost(s, k);
+    ev.push({ t: 'splash', at: [H.x, H.y], r: sp.radius, color: sp.color });
+    const struck = s.mons.filter((m) => euclid(m, H) <= sp.radius + 0.5 && los(s, H.x, H.y, m.x, m.y));
+    const took = new Map();
+    for (const m of struck) {
+      // Full beside you, sp.edge at the radius, evenly between (2026-12-18;
+      // was 1 / distance, which made radius points nearly worthless).
+      const far = Math.max(1, Math.round(euclid(m, H))), R0 = Math.max(1, sp.radius);
+      const share = R0 <= 1 ? 1 : Math.max(sp.edge, 1 - (1 - sp.edge) * (far - 1) / (R0 - 1));
+      const raw = Math.max(1, Math.round((sp.power + (s.rand() * 2 - 1) * sp.spread) * X * share));
+      const rs = resist(m, raw, sp.school, (sp.bypass || 0) + pi);
+      took.set(m, rs.dmg);
+      hurt(s, m, rs.dmg, ev, sp.name, rs.note, sp.school);
+    }
+    const blocked = (x, y) => wall(s, x, y) || iceAt(s, x, y) || (x === H.x && y === H.y)
+      || (s.merchant && s.merchant.x === x && s.merchant.y === y) || (s.captive && s.captive.x === x && s.captive.y === y);
+    for (const m of struck.filter((o) => o.hp > 0).sort((a, b) => euclid(b, H) - euclid(a, H))) {
+      if (m.hp <= 0) continue;
+      const n = Math.round(MT(m).heavy || MT(m).boss ? sp.pushHeavy : sp.push), dx = Math.sign(m.x - H.x), dy = Math.sign(m.y - H.y);
+      let moved = 0, into = null;
+      const from = [m.x, m.y];
+      while (moved < n) {
+        const nx = m.x + dx, ny = m.y + dy, o = monAt(s, nx, ny);
+        if (o) { into = o; break; }
+        if (blocked(nx, ny)) { into = 'wall'; break; }
+        m.x = nx; m.y = ny; moved++;
+      }
+      // A streak from where it stood to where it landed: a fast monster
+      // walks most of a push back before the map is drawn again, so
+      // without it the push was never seen (Tom: "nothing moved").
+      if (moved) ev.push({ t: 'bolt', from, to: [m.x, m.y], color: sp.color }, { t: 'hit', msg: `The ${MT(m).name} is thrown back ${moved} tile${moved > 1 ? 's' : ''}.` });
+      if (into && sp.slam > 0) {
+        const hit = Math.max(1, Math.round(took.get(m) * sp.slam)), what = into === 'wall' ? 'into the wall' : `into the ${MT(into).name}`;
+        hurt(s, m, hit, ev, 'The slam', what, sp.school);
+        if (into !== 'wall' && s.mons.includes(into)) hurt(s, into, hit, ev, 'The slam', `the ${MT(m).name} knocked into it`, sp.school);
+      }
+    }
+    // A hit for every monster struck, as any area spell.
+    for (let n = 0; n < struck.length; n++) {
+      addHit(s, k, ev);
+      for (const u of learners(s, k)) addHit(s, u, ev);
+    }
+    if (!struck.length) ev.push({ t: 'warn', msg: `The ${sp.name} hits nothing.` });
+  }
+
+  // Shadow Leap (shadow II): the tiles from you toward (x, y), the target
+  // included, up to it: you stop before a wall, ice, the merchant or a
+  // captive, and beside the first monster, which is struck. `land` is
+  // where you end up (your own tile if the first step is blocked).
+  function leapPath(s, x, y) {
+    const H = s.hero;
+    let land = [H.x, H.y], hit = null;
+    for (const [tx, ty] of line(H.x, H.y, x, y).slice(1)) {
+      if (wall(s, tx, ty) || iceAt(s, tx, ty) || (s.merchant && s.merchant.x === tx && s.merchant.y === ty) || (s.captive && s.captive.x === tx && s.captive.y === ty)) break;
+      const m = monAt(s, tx, ty);
+      if (m) { hit = m; break; }
+      land = [tx, ty];
+    }
+    return { land, hit };
+  }
+  // Every monster beside a landing but the one leapt at (2026-12-20).
+  const leapAround = (s, land, hit) => s.mons.filter((m) => m !== hit && m.hp > 0 && Math.max(Math.abs(m.x - land[0]), Math.abs(m.y - land[1])) === 1);
+  function leap(s, k, a, ev) {
+    const H = s.hero, sp = spell(s.mastery, k), { land, hit } = leapPath(s, a.x, a.y);
+    const far = Math.max(Math.abs(land[0] - H.x), Math.abs(land[1] - H.y));
+    if (far) ev.push({ t: 'bolt', from: [H.x, H.y], to: land, color: sp.color });
+    H.x = land[0]; H.y = land[1]; s.trading = false;
+    pickUp(s, ev);
+    // Who is beside the landing, taken before the strike: a monster the
+    // strike kills or splits does not change who the landing meets.
+    const by = sp.around ? leapAround(s, land, hit) : [];
+    // The strike comes before anything sees you land: a sleeper is still
+    // asleep, so unaware counts.
+    if (hit) strike(s, k, { x: hit.x, y: hit.y }, ev);
+    else { H.mp -= castCost(s, k); ev.push({ t: 'good', msg: `You leap through the shadows, ${far} tile${far === 1 ? '' : 's'}.` }); }
+    // The landing (2026-12-20): every other monster beside you takes
+    // `around` of the leap's power, no weakness, armour ignored as the
+    // strike's is; a mastery hit for each, as for any monster struck.
+    if (by.length) ev.push({ t: 'splash', at: [H.x, H.y], r: 1, color: sp.color });
+    const melee = heroD(H).melee, pi = pierceOf(H, sp.school);
+    for (const m of by) {
+      if (m.hp <= 0) continue;
+      const x = sp.power * sp.around * (1 + (s.rand() * 2 - 1) * sp.spread);
+      const rs = resist(m, Math.max(1, melee * x), 'staff', (sp.bypass || 0) + pi);
+      hurt(s, m, rs.dmg, ev, `${sp.name}'s landing`, rs.note, sp.school);
+      addHit(s, k, ev);
+      for (const u of learners(s, k)) addHit(s, u, ev);
+    }
+    view(s);
+  }
+
+  // A martial skill (assassination): the weapon's damage, a share of it,
+  // varied by spread, cut by armour as the staff is. Exploit adds `debuff`
+  // to the share for each weakness; Hamstring cripples. An 'area' skill
+  // (none at tier 1 since Sweep went; kept for Fan of Knives) strikes
+  // everything within reach that you can see.
+  function strike(s, k, a, ev) {
+    const H = s.hero, sp = spell(s.mastery, k), melee = heroD(H).melee;
+    H.mp -= castCost(s, k);
+    const struck = sp.kind === 'area'
+      ? s.mons.filter((m) => euclid(m, H) <= sp.reach && los(s, H.x, H.y, m.x, m.y))
+      : [monAt(s, a.x, a.y)].filter(Boolean);
+    if (sp.kind === 'area') ev.push({ t: 'splash', at: [H.x, H.y], r: sp.reach - 0.5, color: sp.color });
+    else if (struck.length) ev.push({ t: 'bolt', from: [H.x, H.y], to: [a.x, a.y], color: sp.color });
+    for (const m of struck) {
+      const w = sp.debuff ? weaknesses(m).slice(0, sp.debuffMax != null ? sp.debuffMax : Infinity) : [];
+      const x = (sp.power + (sp.debuff || 0) * w.length) * (1 + (s.rand() * 2 - 1) * sp.spread);
+      const pi = pierceOf(H, sp.school);
+      const rs = resist(m, Math.max(1, melee * x), 'staff', (sp.bypass || 0) + pi);
+      hurt(s, m, rs.dmg, ev, sp.name + (w.length ? ` (${w.join(', ')}: +${Math.round(sp.debuff * w.length * 100)}%)` : ''), rs.note, sp.school);
+      // Exploit's refund (2026-12-17): mana back when the strike kills.
+      if (sp.refund > 0 && m.hp <= 0) {
+        const max = heroD(H).mp, back = Math.min(sp.refund, Math.max(0, max - H.mp));
+        if (back > 0) { H.mp = +(H.mp + back).toFixed(1); ev.push({ t: 'good', msg: `${sp.name} kills: +${back} mana back.` }); }
+      }
+      // Hamstring: crippled, half speed; a fresh one replaces a shorter one.
+      if (sp.cripple && m.hp > 0) {
+        m.crippled = Math.max(m.crippled || 0, Math.round(sp.cripple));
+        ev.push({ t: 'hit', msg: `The ${MT(m).name} is crippled: half speed for ${m.crippled} turns.` });
+      }
+    }
+    // A hit for every monster struck, and for the school's utility skills.
+    for (let n = 0; n < struck.length; n++) {
+      addHit(s, k, ev);
+      for (const u of learners(s, k)) addHit(s, u, ev);
+    }
+    if (!struck.length) ev.push({ t: 'warn', msg: `${sp.name} hits nothing.` });
+  }
+
+  // One hero action. Returns events (log lines, flights to draw). An action
+  // that cannot happen (into a wall, out of range) spends no turn.
+  //   move {dx, dy}: step, or bump a monster with the staff
+  //   cast {x, y, spell}
+  //   wait
+  //   stairs: take the stairs you stand on; sets s.go to 'down' or 'up', and
+  //     the page builds the next level (newLevel) from this one.
+  function act(s, a) {
+    if (s.over) return [];
+    const ev = [], H = s.hero;
+    // The share of a turn this action takes: a step under Tailwind, half.
+    let pace = 1;
+    if (a.type === 'move') {
+      const nx = H.x + a.dx, ny = H.y + a.dy, m = monAt(s, nx, ny);
+      // The captive merchant (test 14, Tom): reach him and he opens the
+      // portal out where he stood, and goes through first. Takes no turn.
+      if (s.captive && nx === s.captive.x && ny === s.captive.y && s.captive.who === 'smith') {
+        s.captive = null; s.rescued = 'smith';
+        return [{ t: 'r-rare', msg: '"About time someone came through that door." The smith rubs his wrists where the chains were. "They had me forging their blades. I know the way up; go on down, and find me at my anvil in town. I owe your line more than a fair price."' }];
+      }
+      if (s.captive && nx === s.captive.x && ny === s.captive.y) {
+        s.portal = [s.captive.x, s.captive.y]; s.captive = null; s.freed = true;
+        return [{ t: 'r-rare', msg: '"You cleared the way down! I thought I would die here." The merchant tears open a portal with a scroll he had saved, and steps through it. "Find me in town: I owe you a shop." The portal stays open for you.' }];
+      }
+      // Bumping the merchant opens his wares, and takes no turn.
+      if (s.merchant && nx === s.merchant.x && ny === s.merchant.y) {
+        s.trading = true;
+        return [{ t: 'good', msg: 'The merchant spreads out his wares. (Buy from the panel; walk away to stop.)' }];
+      }
+      s.trading = false;
+      if (m) { const rs = resist(m, heroD(H).melee, 'staff'); hurt(s, m, rs.dmg, ev, 'Your staff', rs.note); }
+      // Your own ice does not stop you (2026-12-19): you walk over a block
+      // as over floor, and it stays, a wall to them and not to you. (It
+      // broke under you before, a turn, and the gap let them in.)
+      else if (wall(s, nx, ny)) return [];
+      else {
+        H.x = nx; H.y = ny;
+        if (H.buffs && H.buffs.tailwind) pace = 0.5;
+        pickUp(s, ev);
+        // A waystone: touched, the line keeps this depth (the game reads
+        // s.touched); said once a level.
+        if (s.waystone && s.waystone[0] === nx && s.waystone[1] === ny && !s.touched) {
+          s.touched = s.depth;
+          ev.push({ t: 'r-rare', msg: `A waystone. It hums under your hand and will remember you: depth ${s.depth} is now an entry on the Dungeons page, for your whole line. Enter here goes to town.` });
+        }
+      }
+    } else if (a.type === 'quaff') {
+      // A potion takes the turn.
+      const it = B.shop[a.item];
+      if (!it || !(H.pack[a.item] > 0)) return [{ t: 'warn', msg: `No ${it ? it.name.toLowerCase() + 's' : 'such potion'} left.`, free: true }];
+      const D = heroD(H);
+      H.pack[a.item]--;
+      // Scroll of Mapping (test 12): the level as walking it would draw it.
+      // Floor, and the walls that face floor; not seen.fill(1), which marked
+      // the solid rock between rooms too and drew it all as remembered wall,
+      // leaving the rooms as black holes in grey (Tom, first play).
+      if (it.kind === 'scroll') {
+        for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
+          let near = false;
+          for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx, ny = y + dy;
+            if (nx >= 0 && ny >= 0 && nx < s.w && ny < s.h && !wall(s, nx, ny)) { near = true; break; }
+          }
+          if (near) s.seen[y * s.w + x] = 1;
+        }
+        ev.push({ t: 'good', msg: `You read a scroll of mapping: the whole level is drawn on your map. ${H.pack[a.item]} left.` });
+        endTurn(s, ev);
+        return ev;
+      }
+      if (it.hp) H.hp = Math.min(D.hp, H.hp + it.hp);
+      if (it.mp) H.mp = Math.min(D.mp, H.mp + it.mp);
+      ev.push({ t: 'good', msg: `You drink a ${it.name.toLowerCase()}: ${it.note}. ${H.pack[a.item]} left.` });
+    } else if (a.type === 'cast') {
+      const k = a.spell || 'bolt';
+      const why = castBlock(s, a.x, a.y, k);
+      if (why) return [{ t: 'warn', msg: why, free: true }];
+      if (B.spells[k].kind === 'self') {
+        // Lasting spells: every buff with a duration lasts longer.
+        const sp0 = spell(s.mastery, k), sp = sp0.duration ? { ...sp0, duration: sp0.duration * lastX() } : sp0;
+        H.mp -= castCost(s, k);
+        selfCast(s, k, sp, ev);
+        endTurn(s, ev);
+        return ev;
+      }
+      if (B.spells[k].travel === 'leap') { leap(s, k, a, ev); endTurn(s, ev); return ev; }
+      if (B.spells[k].martial) { strike(s, k, a, ev); endTurn(s, ev); return ev; }
+      if (B.spells[k].kind === 'area') { (B.spells[k].fromIce ? shatter : burst)(s, k, ev); endTurn(s, ev); return ev; }
+      // Blink (test 11): you, moved. Paid like any cast; takes the turn.
+      if (B.spells[k].kind === 'move') {
+        const sp = spell(s.mastery, k);
+        H.mp -= castCost(s, k);
+        ev.push({ t: 'bolt', from: [H.x, H.y], to: [a.x, a.y], color: sp.color });
+        const far = Math.round(euclid(H, { x: a.x, y: a.y }));
+        H.x = a.x; H.y = a.y; s.trading = false;
+        ev.push({ t: 'good', msg: `You blink ${far} tile${far > 1 ? 's' : ''}.` });
+        pickUp(s, ev);
+        view(s);
+        endTurn(s, ev);
+        return ev;
+      }
+      if (B.spells[k].travel === 'cloud') { cloudCast(s, k, a, ev); endTurn(s, ev); return ev; }
+      const { sp, end, struck: first, mult: firstMult } = flight(s, k, a.x, a.y);
+      let struck = first, mult = firstMult;
+      H.mp -= castCost(s, k);
+      ev.push({ t: 'bolt', from: [H.x, H.y], to: end, color: sp.color });
+      if (sp.splash) ev.push({ t: 'splash', at: end, r: sp.splash, color: sp.color });
+      // Chain Lightning: from the first struck, `jumps` more, each to a
+      // random monster within jumpRange of the last that it can see, never
+      // one already struck. Full damage each (Tom: no loss per jump).
+      if (sp.jumps && struck.length) {
+        struck = [struck[0]];
+        for (let j = 0; j < Math.round(sp.jumps); j++) {
+          const last = struck[struck.length - 1];
+          const next = s.mons.filter((o) => !struck.includes(o) && euclid(o, last) <= sp.jumpRange + 0.5 && los(s, last.x, last.y, o.x, o.y));
+          if (!next.length) break;
+          const o = next[Math.floor(s.rand() * next.length)];
+          ev.push({ t: 'bolt', from: [last.x, last.y], to: [o.x, o.y], color: sp.color });
+          struck.push(o);
+        }
+        mult = struck.map(() => 1);
+      }
+      // Lightning, grounded: one monster struck takes all the charge.
+      const grounded = sp.grounded && struck.length === 1;
+      if (grounded) mult = [1 + sp.grounded];
+      // Ice Volley: its shards, struck in its own way (volley).
+      if (sp.shards) struck = struck.length ? volley(s, sp, struck[0], ev) : [];
+      scorch(s, sp, { x: end[0], y: end[1] }, struck, ev);
+      if (struck.length) {
+        if (!sp.shards) struck.forEach((m, i) => {
+          const name = MT(m).name;
+          // Storm: shock (lose the next action, and no cry) and Static's
+          // silence (no cry) are rolled before the hit wakes it.
+          let shocked = false;
+          if (sp.school === 'storm' && resist(m, 1, 'storm').effect) {
+            // Rested (2026-12-19): one that has just lost an action to
+            // shock is not shocked again until it has acted.
+            shocked = s.rand() < (sp.shock ?? B.storm.shock) && !m.shockRest;
+            m.quiet = shocked || s.rand() < (sp.silence || 0);
+            if (m.quiet && !m.awake) ev.push({ t: 'hit', msg: `The ${name} wakes without a sound.` });
+          }
+          if (sp.kind === 'control') {
+            // Freeze: no damage; the hold wakes it, as any hit would. A
+            // cold monster shrugs it off (its own element's effect).
+            wake(s, m, ev, false);
+            if (!resist(m, 1, sp.school).effect) { ev.push({ t: 'warn', msg: `The ${name} shrugs off the ${sp.name.toLowerCase()}: cold is its own element.` }); return; }
+            m.frozen = Math.max(m.frozen || 0, Math.round(sp.hold));
+            ev.push({ t: 'hit', msg: `The ${name} is frozen in place for ${m.frozen} turns.` });
+            return;
+          }
+          const fx = fireX(m, sp);
+          // Gear (test 12): a school's prefix adds to that school's spells.
+          const roll = (sp.power + (s.rand() * 2 - 1) * sp.spread) * spellMult(H, sp.school);
+          // Ignite (fire II): the burn it has left, `ignite` times over, now;
+          // its burns end. The burn is already in damage, so it is added
+          // after the multiplier; kindle and Fire Heart count on all of it
+          // (the burn was heated when set: cashed, it is heated again, as
+          // kindle already did; the multiplier was priced with it).
+          const cashed = sp.ignite ? burnLeft(m) : 0;
+          if (sp.ignite) { m.burns = []; if (cashed) ev.push({ t: 'hit', msg: `The ${name}'s burns flare: ${Math.round(cashed)} of burn, x${+sp.ignite.toFixed(2)}, at once.` }); }
+          const raw = Math.max(1, Math.round((roll + (sp.ignite || 0) * cashed) * mult[i] * fx * heatOf(H, sp.school)));
+          // A spell's own bypass (Lance, half: 2026-12-17) adds to an epic's
+          // Pierce, as Exploit's does (strike).
+          const pi = pierceOf(H, sp.school);
+          const rs = resist(m, raw, sp.school, (sp.bypass || 0) + pi), dmg = rs.dmg;
+          hurt(s, m, dmg, ev, sp.name + (fx > 1 ? ' (kindled)' : '') + (grounded ? ' (grounded)' : ''), rs.note, sp.school);
+          delete m.quiet;
+          if (m.hp <= 0 || !rs.effect) return;
+          if (shocked) { m.shocked = true; ev.push({ t: 'hit', msg: `The ${name} is shocked: it loses its next action.` }); }
+          // Chill: a fresh chill replaces a weaker one, never stacks.
+          if (sp.chill) {
+            m.chill = Math.max(m.chill || 0, Math.round(sp.chill));
+            ev.push({ t: 'hit', msg: `The ${name} is chilled: half speed for ${m.chill} turns.` });
+          }
+          // Burn: `burn` of this hit again, spread over burnTurns. Burns
+          // stack: each fireball adds its own.
+          if (sp.burn) {
+            const per = Math.max(1, Math.round(dmg * sp.burn / sp.burnTurns));
+            (m.burns = m.burns || []).push({ per, left: sp.burnTurns });
+            ev.push({ t: 'hit', msg: `The ${name} burns: ${per} a turn for ${sp.burnTurns} turns.` });
+          }
+          // Kindled: refreshed by each Flame, never stacked.
+          if (sp.kindle) {
+            m.kindled = sp.kindleTurns; m.kindleX = sp.kindle;
+            ev.push({ t: 'hit', msg: `The ${name} is kindled: fire does ${Math.round(sp.kindle * 100)}% more to it for ${sp.kindleTurns} turns.` });
+          }
+        });
+        // A hit for every monster struck (Tom, test 11: a spell that kills a
+        // pack in fewer casts should not master slower for it), and the same
+        // for each of the school's utility spells (they learn only this way).
+        for (let n = 0; n < struck.length; n++) {
+          addHit(s, k, ev);
+          for (const u of learners(s, k)) addHit(s, u, ev);
+        }
+      } else ev.push({ t: 'warn', msg: `The ${sp.name} hits nothing.` });
+    } else if (a.type === 'stairs') {
+      const on = (st) => st && st[0] === H.x && st[1] === H.y;
+      if (on(s.stairs.down)) { s.go = 'down'; return [{ t: 'good', msg: `Down the stairs, to depth ${s.depth + 1}.` }]; }
+      if (on(s.portal)) { s.go = 'portal'; return [{ t: 'good', msg: 'You step into the portal.' }]; }
+      if (on(s.waystone)) { s.go = 'town'; s.touched = s.touched || s.depth; return [{ t: 'good', msg: 'You lay a hand on the waystone and think of town.' }]; }
+      if (on(s.stairs.up) && s.depth <= DG(s.dungeon).top) { s.go = 'town'; return [{ t: 'muted', msg: 'Up the stairs and out, back to town.' }]; }
+      if (on(s.stairs.up)) { s.go = 'up'; return [{ t: 'muted', msg: `Up the stairs, to depth ${s.depth - 1}. It has changed.` }]; }
+      return [{ t: 'warn', msg: 'There are no stairs here.', free: true }];
+    } else if (a.type !== 'wait') return [];
+    endTurn(s, ev, pace);
+    return ev;
+  }
+
+  // In a fight: an awake monster can see you (a line of sight, at any
+  // distance; asleep or lost in the mist does not count).
+  const inFight = (s) => s.mons.some((m) => m.awake && los(s, m.x, m.y, s.hero.x, s.hero.y));
+  // Your speed now: Dexterity's, halved while a frost bite chills you.
+  const heroSpeed = (H) => heroD(H).speed * (H.buffs && H.buffs.chill ? 0.5 : 1);
+
+  // Ice Armor 2's frost aura (cold II): after the monsters move, every
+  // awake one within its radius, in a clear line, is chilled. After, not
+  // before: a chill set before their turn was worn off in that same turn,
+  // so on yours nothing read as chilled, and Ice Volley's shatter and
+  // Exploit's weakness never saw it. Set after, it holds through your
+  // turn and halves the monster's next. Said only when a monster is newly
+  // caught, not every turn it stays beside you.
+  function frostAura(s, ev) {
+    const H = s.hero, fa = H.buffs && H.buffs.ice2;
+    if (!fa) return;
+    let fresh = 0;
+    for (const m of s.mons) {
+      if (!m.awake || euclid(m, H) > fa.radius + 0.5 || !los(s, H.x, H.y, m.x, m.y) || !resist(m, 1, 'cold').effect) continue;
+      if (m.auraAt !== s.turn - 1 && !(m.chill > 0)) fresh++;
+      m.auraAt = s.turn;
+      m.chill = Math.max(m.chill || 0, fa.chill);
+    }
+    if (fresh) ev.push({ t: 'hit', msg: `Your frost aura chills ${fresh === 1 ? 'a monster' : `${fresh} monsters`}: half speed.` });
+  }
+
+  function endTurn(s, ev, pace = 1) {
+    const H = s.hero;
+    const D = heroD(H);
+    // Speed (test 8): an action of a hero at speed 1.24 takes 1/1.24 of a
+    // turn. Regen and the monsters' energy are paid per turn, so both are
+    // scaled by it: speed buys actions, not healing. `pace`: a step under
+    // Tailwind is half an action's time.
+    const t = pace / heroSpeed(H);
+    // Mana: only gear's and Wisdom's trickle in a fight; the pool's share
+    // on top out of one (balance.js hero.mpRest).
+    // Rounded: ten turns of 1.6 summed to 15.999, which reads "15 / 16".
+    H.mp = Math.min(D.mp, +(H.mp + (D.mpRegen + (inFight(s) ? 0 : B.hero.mpRest * D.mp)) * t).toFixed(2));
+    H.hp = Math.min(D.hp, H.hp + D.hpRegen * t);
+    // Utility spells last a number of your actions (paces), not turns.
+    for (const [b, v] of Object.entries(H.buffs || {})) {
+      if (--v.left > 0) continue;
+      delete H.buffs[b];
+      ev.push({ t: 'muted', msg: { ice2: 'Your ice armor 2 thaws: its armour and aura are gone.', tailwind: 'The tailwind dies down.', sense: 'Your sense of the monsters fades.', light: 'The ember light goes out.', ice: 'Your ice armor melts away.', chill: 'The chill leaves you.', stalk: 'You stop stalking.', aura: 'Your mana aura fades: your whole pool is yours again.', heart: 'Your fire heart cools.' }[b] });
+    }
+    s.turn++; s.run.turns++;
+    cloudTurn(s, ev, t);
+    monsters(s, ev, t);
+    frostAura(s, ev);
+    view(s);
+    if (H.hp <= 0) { s.over = 'dead'; ev.push({ t: 'bad', msg: `You fall on depth ${s.depth}.` }); }
+  }
+
+  // Rest: wait until health and mana are full, or something comes into
+  // sight, or you are hurt. Up to 500 turns at a time.
+  function rest(s) {
+    if (s.over) return [];
+    const H = s.hero, seen = () => s.mons.some((m) => seesMon(s, m));
+    if (seen()) return [{ t: 'warn', msg: 'Not with something in sight.', free: true }];
+    const ev = [];
+    let n = 0;
+    while (n < 500 && !s.over && (H.hp < heroD(H).hp || H.mp < heroD(H).mp)) {
+      const hp = H.hp;
+      endTurn(s, ev); n++;
+      if (seen() || H.hp < hp) break;
+    }
+    return [{ t: 'muted', msg: `You rest ${n} turn${n === 1 ? '' : 's'}.` }, ...ev.filter((e) => e.t !== 'hit')];
+  }
+
+  // The monsters' turn. A monster that has only just noticed you spends this
+  // turn noticing: you always get one move after the "!".
+  function monsters(s, ev, t) {
+    const H = s.hero;
+    for (const m of s.mons) {
+      if (!m.awake && euclid(m, H) <= noticeOf(m, H) && los(s, m.x, m.y, H.x, H.y)) wake(s, m, ev, true);
+    }
+    let d = null;
+    // t: the share of a turn your action took, fixed when it began (a
+    // chill wearing off this action still slowed it).
+    // Burns bite once each whole turn, asleep or awake (banked, so a fast
+    // hero sees one every few actions), starting the turn they are set.
+    // Kindled and the hold wear off AFTER the monster's turn (below), so
+    // "held 2 turns" means two turns it spends held, the first of them the
+    // one right after the cast. Wearing off first cost Freeze a whole turn.
+    for (const m of s.mons.slice()) {
+      if (!(m.burns && m.burns.length)) continue;
+      m.burnT = (m.burnT || 0) + t;
+      while (m.burnT >= 1 && m.burns.length && m.hp > 0) {
+        m.burnT -= 1;
+        const x = m.kindled > 0 ? 1 + m.kindleX : 1;
+        const dmg = Math.max(1, Math.round(m.burns.reduce((a, b) => a + b.per, 0) * x));
+        m.burns.forEach((b) => b.left--); m.burns = m.burns.filter((b) => b.left > 0);
+        hurt(s, m, dmg, ev, 'The burn', null, 'fire');
+      }
+    }
+    for (const m of s.mons.slice()) {
+      if (!m.awake) continue;
+      if (m.fresh) { m.fresh = false; continue; }
+      // Speed is banked as energy, so a slowed rat (3 x 0.5) alternates one
+      // move and two, and a slowed brute moves every fourth turn.
+      // Crippled (Hamstring) slows the same, not on top: slowed is slowed.
+      m.energy += MT(m).speed * (m.chill > 0 || m.crippled > 0 ? B.spells.frost.slowX : 1) * t;
+      // Chill wears off by the monster's turn, so it also lasts more of
+      // your actions when you are fast. A cripple likewise.
+      if (m.chill > 0) m.chill = Math.max(0, m.chill - t);
+      if (m.crippled > 0) m.crippled = Math.max(0, m.crippled - t);
+      d = d || dist(s, H.x, H.y);
+      // m.hp: a blow answered (Answering Blade) may have killed it.
+      while (m.energy >= 1 && H.hp > 0 && m.hp > 0) {
+        m.energy -= 1;
+        // Shocked (storm): this action is lost, the next is its own.
+        if (m.shocked) { m.shocked = false; m.shockRest = true; ev.push({ t: 'muted', msg: `The ${seesMon(s, m) ? MT(m).name : 'something'} twitches, shocked.` }); continue; }
+        m.idle = false; m.shockRest = false;
+        monTurn(s, m, d, ev);
+      }
+    }
+    // A chilling aura (the Rime Queen, 2026-12-19): awake, and seeing you
+    // within its radius, it chills you after its turn, renewed each turn
+    // you stay; stepping out leaves the chill to run its course.
+    for (const m of s.mons) {
+      const A = MT(m).aura;
+      if (!A || !m.awake || H.hp <= 0 || euclid(m, H) > A.radius + 0.5 || !los(s, m.x, m.y, H.x, H.y)) continue;
+      const bf = H.buffs = H.buffs || {}, had = bf.chill;
+      bf.chill = { left: Math.max((had && had.left) || 0, A.chill) };
+      if (!had) ev.push({ t: 'bad', msg: `The ${MT(m).name}'s cold reaches you: half speed while you stay within ${A.radius} tiles of ${MT(m).boss ? 'her' : 'it'}.` });
+    }
+    for (const m of s.mons) {
+      if (m.kindled > 0) m.kindled = Math.max(0, m.kindled - t);
+      if (m.frozen > 0) m.frozen = Math.max(0, m.frozen - t);
+    }
+    // Ice melts by the monsters' turn too, after it, like the hold.
+    if (s.ice && s.ice.length) {
+      for (const b of s.ice) b.left -= t;
+      const gone = s.ice.filter((b) => b.left <= 0);
+      if (gone.length) {
+        s.ice = s.ice.filter((b) => b.left > 0);
+        if (gone.some((b) => sees(s, b.x, b.y))) ev.push({ t: 'muted', msg: s.ice.length ? 'Some of the ice melts.' : 'The ice melts away.' });
+      }
+    }
+  }
+
+  function step(s, m, d, better) {
+    let best = null, bv = d[m.y * s.w + m.x];
+    for (const [dx, dy] of N8) {
+      const nx = m.x + dx, ny = m.y + dy;
+      if (wall(s, nx, ny) || monAt(s, nx, ny) || iceAt(s, nx, ny) || (nx === s.hero.x && ny === s.hero.y)) continue;
+      if (s.captive && nx === s.captive.x && ny === s.captive.y) continue;
+      // No monster sets foot in the merchant's room (its floor, not the
+      // ring of wall and doorway around it).
+      if (s.merchant) {
+        const o = s.rooms[s.merchant.room];
+        if (nx >= o.x && nx < o.x + o.w && ny >= o.y && ny < o.y + o.h) continue;
+      }
+      const v = d[ny * s.w + nx];
+      if (better(v, bv)) { best = [nx, ny]; bv = v; }
+    }
+    if (best) { m.x = best[0]; m.y = best[1]; }
+    return !!best;
+  }
+
+  function monTurn(s, m, d, ev) {
+    const T = MT(m), H = s.hero, near = cheb(m, H) === 1;
+    const name = seesMon(s, m) ? `The ${T.name}` : 'Something';
+    // Dexterity: a chance to dodge any attack, melee or arrow.
+    const hit = (dmg, how) => {
+      // Tailwind (storm II): a share of what is shot goes astray.
+      if (how === 'shoots' && H.buffs && H.buffs.tailwind && s.rand() < H.buffs.tailwind.astray) { ev.push({ t: 'good', msg: `The wind turns ${name.toLowerCase()}'s shot aside.` }); return false; }
+      // Plate loses the dodge (noDodge).
+      if (!kit(H).noDodge && s.rand() < dodgeOf(H)) {
+        ev.push({ t: 'good', msg: `You dodge: ${name.toLowerCase()} ${how === 'shoots' ? 'shoots' : 'swings'} and misses.` });
+        // Answering Blade (shadow II): a dodged blow from beside you is
+        // struck back, armour ignored. Arrows are not answered.
+        const ab = H.buffs && H.buffs.counter;
+        if (ab && how !== 'shoots' && near && m.hp > 0) {
+          const x = ab.power * (1 + (s.rand() * 2 - 1) * ab.spread);
+          const rs = resist(m, Math.max(1, heroD(H).melee * x), 'staff', 1);
+          hurt(s, m, rs.dmg, ev, 'Your answering blade', rs.note, 'assassination');
+          addHit(s, 'counter', ev);
+          for (const u of learners(s, 'counter')) addHit(s, u, ev);
+        }
+        return false;
+      }
+      // An elemental monster's hit (2026-12-20): B.elements.split of it is
+      // its element, cut by your matching resistance (resFire, resCold,
+      // resStorm) and nothing else; the rest is physical, cut by armour.
+      // A plain monster's hit is all physical, as ever. (Was resistance,
+      // then armour, on the whole hit: see balance.js elements.split.)
+      const el = T.element ? Math.round(dmg * B.elements.split) : 0;
+      const res = T.element ? kit(H)[RES[T.element]] || 0 : 0;
+      const elTook = Math.round(el * (1 - res)), resTook = el - elTook;
+      let took = (dmg - el > 0 ? afterArmour(H, dmg - el, s.depth) : 0) + elTook;
+      took = Math.max(B.armour.minHit, took);
+      const armTook = Math.max(0, dmg - resTook - took);
+      // Ice Armor soaks what armour lets through, then breaks.
+      const ice = H.buffs && H.buffs.ice;
+      let soaked = 0;
+      if (ice) {
+        soaked = Math.min(ice.absorb, took); ice.absorb -= soaked; took -= soaked;
+        if (ice.absorb <= 0) delete H.buffs.ice;
+      }
+      H.hp -= took;
+      // The last thing to hurt you (test 13): if it kills you, its kind
+      // guards your pack for the heir.
+      if (took > 0) s.lastHit = m.k;
+      // What took what: armour, and your resistance when it took any.
+      const cut = [armTook > 0 && `armour took ${armTook}`, resTook > 0 && `${T.element} resistance took ${resTook}`].filter(Boolean).join(', ');
+      ev.push({ t: 'bad', msg: `${name} ${how} you for ${took}${cut ? ` (${cut})` : ''}${soaked ? ` (ice took ${soaked}${H.buffs.ice ? `, ${H.buffs.ice.absorb} left` : ' and shattered'})` : ''}.` });
+      // A wraith's touch (test 14) drains mana with every hit that lands,
+      // armour or no: ice and armour keep the body, not the mind.
+      if (T.drain && H.mp > 0) {
+        const lost = Math.min(H.mp, T.drain);
+        H.mp -= lost;
+        ev.push({ t: 'bad', msg: `Its touch drains ${Math.round(lost)} mana.` });
+      }
+      // Ice Armor bites back: a melee hit the shell soaked chills the
+      // attacker, starting now. Its banked actions this turn are halved
+      // too (once: an already chilled one was slowed when it banked them),
+      // or a rat's second and third bites would land at full speed.
+      if (soaked > 0 && how !== 'shoots' && m.hp > 0 && resist(m, 1, 'cold').effect) {
+        const fresh = !(m.chill > 0);
+        if (fresh) m.energy *= B.spells.frost.slowX;
+        m.chill = Math.max(m.chill || 0, B.spells.ice.chill);
+        if (fresh) ev.push({ t: 'hit', msg: `The ice bites back: ${name.toLowerCase()} is chilled.` });
+      }
+      // A frost bite chills you: half speed for `chills` of your moves,
+      // refreshed by each bite, never stacked. Only a bite that drew blood.
+      if (T.chills && took > 0) {
+        const bf = H.buffs = H.buffs || {}, had = bf.chill;
+        bf.chill = { left: Math.max((had && had.left) || 0, T.chills) };
+        if (!had) ev.push({ t: 'bad', msg: `You are chilled: half speed for ${T.chills} moves.` });
+      }
+      return true;
+    };
+    // Frozen: held where it stands. It still strikes or shoots from there.
+    const held = m.frozen > 0;
+    // Walled out (Frozen Field): with no step nearer, it hacks at the block
+    // nearest you instead of standing still. One blow a turn, however fast
+    // it is: a goblin (speed 2) took a 2-blow block in one turn, and six of
+    // them opened the whole fort before your second move.
+    const smash = () => {
+      if (m.blowAt === s.turn) return;
+      m.blowAt = s.turn;
+      let best = null, bv = d[m.y * s.w + m.x];
+      for (const [dx, dy] of N8) {
+        const b = iceAt(s, m.x + dx, m.y + dy), v = b && d[b.y * s.w + b.x];
+        if (b && v < bv) { best = b; bv = v; }
+      }
+      if (!best) return;
+      if (--best.hits <= 0) { s.ice = s.ice.filter((o) => o !== best); ev.push({ t: 'warn', msg: `${name} smashes through the ice.` }); }
+      else if (seesMon(s, m)) ev.push({ t: 'muted', msg: `${name} hacks at the ice.` });
+    };
+    // Cooldowns, counted in the monster's own actions.
+    for (const c of ['wardT', 'chargeT', 'breathT']) if (m[c] > 0) m[c]--;
+    // The frost shaman's ward: the awake monster nearest you, within its
+    // reach and sight, not already iced, wrapped in ice.
+    if (T.ward && !(m.wardT > 0)) {
+      const o = s.mons.filter((x) => x !== m && x.awake && !(x.ward > 0) && euclid(x, m) <= T.ward.range + 0.5 && los(s, m.x, m.y, x.x, x.y)).sort((a, b) => euclid(a, H) - euclid(b, H))[0];
+      if (o) {
+        o.ward = Math.round(o.max * T.ward.share); m.wardT = T.ward.every;
+        if (seesMon(s, m) || seesMon(s, o)) ev.push({ t: 'warn', msg: `${name} wraps the ${MT(o).name.toLowerCase()} in ice: the next ${o.ward} damage is the ice's.` });
+        return;
+      }
+    }
+    // The whelp's breath: seeing you within reach, a hit and a half.
+    if (T.breath && !(m.breathT > 0) && euclid(m, H) <= T.breath.range + 0.5 && los(s, m.x, m.y, H.x, H.y)) {
+      m.breathT = T.breath.every;
+      ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color });
+      hit(Math.round(m.dmg * T.breath.x), `breathes ${T.element === 'cold' ? 'frost' : T.element || 'fire'} on`);
+      return;
+    }
+    // The mammoth's charge: in a straight line, 2 to range tiles off, the
+    // way clear; up to you, a hit and a half, and you are thrown back.
+    if (T.charge && !held && !(m.chargeT > 0)) {
+      const dx = H.x - m.x, dy = H.y - m.y, n = Math.max(Math.abs(dx), Math.abs(dy)), sx = Math.sign(dx), sy = Math.sign(dy);
+      let clear = (dx === 0 || dy === 0 || Math.abs(dx) === Math.abs(dy)) && n >= 2 && n <= T.charge.range;
+      for (let i = 1; clear && i < n; i++) { const x = m.x + sx * i, y = m.y + sy * i; if (wall(s, x, y) || monAt(s, x, y) || iceAt(s, x, y)) clear = false; }
+      if (clear) {
+        m.x = H.x - sx; m.y = H.y - sy; m.chargeT = T.charge.every;
+        if (seesMon(s, m)) ev.push({ t: 'warn', msg: `${name} charges!` });
+        if (hit(Math.round(m.dmg * T.charge.x), 'tramples') && H.hp > 0) {
+          let k = 0;
+          while (k < T.charge.push) {
+            const x = H.x + sx, y = H.y + sy;
+            if (wall(s, x, y) || monAt(s, x, y) || iceAt(s, x, y) || (s.captive && s.captive.x === x && s.captive.y === y) || (s.merchant && s.merchant.x === x && s.merchant.y === y)) break;
+            H.x = x; H.y = y; k++;
+          }
+          if (k) { ev.push({ t: 'bad', msg: `You are thrown back ${k} tile${k > 1 ? 's' : ''}.` }); view(s); }
+        }
+        return;
+      }
+    }
+    if (T.ai === 'ranged') {
+      // Archers keep their distance: too close, they back off if they can.
+      if (near) { if (held || !step(s, m, d, (v, bv) => v > bv)) hit(Math.ceil(m.dmg / 2), 'claws'); return; }
+      if (euclid(m, H) <= T.range + 0.5 && los(s, m.x, m.y, H.x, H.y)) {
+        ev.push({ t: 'arrow', from: [m.x, m.y], to: [H.x, H.y] });
+        hit(m.dmg, 'shoots');
+        return;
+      }
+      if (!held && !step(s, m, d, (v, bv) => v < bv)) smash();
+      return;
+    }
+    if (near) hit(m.dmg, 'hits');
+    else if (!held && !step(s, m, d, (v, bv) => v < bv)) smash();
+  }
+
+  // ---- the run save ----
+  // A level as plain data, for JSON: the typed arrays as strings or plain
+  // arrays, the rng as its state. Not saved: mastery (the line's own, saved
+  // beside it and handed back on load) and vis (worked out again by view).
+  // Everything else in a level is plain data already; a new field on `s`
+  // is saved without touching this, as long as it is not a reference into
+  // another part of the level (JSON would split it into two copies).
+  // ---- the save file (Tom, 2026-12-22) ----
+  // A browser keeps a save per address, so the save of a double-clicked
+  // index.html is out of reach of the same game on a website. A file is the
+  // way across, and a backup. The save goes in as the very string that was
+  // stored, so what comes back is what went out, and a save that will not
+  // load can still be carried out and looked at.
+  const saveFile = (raw, at = new Date()) => JSON.stringify({ game: 'descendant', version: B.version, at: at.toISOString(), save: raw });
+  // Reads one back: { raw, name, gen, xp, version, at, where } or { error },
+  // the error worded for the player. `raw` is what to store.
+  function readSaveFile(text) {
+    const obj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+    let f, sv;
+    try { f = JSON.parse(text); } catch (e) { return { error: 'That file is not a Descendant save: it could not be read.' }; }
+    if (!obj(f) || f.game !== 'descendant' || typeof f.save !== 'string') return { error: 'That file is not a Descendant save.' };
+    try { sv = JSON.parse(f.save); } catch (e) { return { error: 'The save in that file is damaged: it could not be read.' }; }
+    if (!obj(sv) || !obj(sv.mastery)) return { error: 'The save in that file is damaged: parts of it are missing.' };
+    // The page writes names from the save straight into its markup, and a
+    // save file may come from anyone: one holding markup of its own could
+    // run as a script here. The game never puts these characters in a save
+    // except in the log's lines, which are only talk, so the log is dropped
+    // and anything else holding them is refused.
+    if (obj(sv.run)) sv.run.log = [];
+    const clean = (x) => typeof x === 'string' ? !/[<>"]/.test(x)
+      : !x || typeof x !== 'object' || Object.entries(x).every(([k, v]) => clean(k) && clean(v));
+    if (!clean(sv)) return { error: 'The save in that file holds text the game never writes, so it was not loaded.' };
+    const L = obj(sv.life) ? sv.life : {}, at = new Date(f.at), r = obj(sv.run) && obj(sv.run.s) ? sv.run : null;
+    return {
+      raw: JSON.stringify(sv), name: L.name || 'A hero', gen: L.gen || 1, xp: (sv.bank && sv.bank.xp) || 0,
+      version: /^[\w.]{1,12}$/.test(f.version) ? f.version : '?', at: isNaN(at) ? null : at,
+      where: !r ? 'between lives' : r.town ? 'in town' : B.dungeons[r.s.dungeon] ? `${B.dungeons[r.s.dungeon].name}, depth ${r.s.depth}` : 'mid-run',
+    };
+  }
+
+  function packRun(s) {
+    const o = { ...s, rand: s.rand.a, walls: s.walls.join(''), seen: s.seen.join(''), roomOf: Array.from(s.roomOf) };
+    delete o.mastery; delete o.vis;
+    return o;
+  }
+  function unpackRun(o, mastery) {
+    const s = { ...o, mastery, walls: Uint8Array.from(o.walls, Number), seen: Uint8Array.from(o.seen, Number),
+      roomOf: Int16Array.from(o.roomOf), vis: new Uint8Array(o.w * o.h), rand: rng(0) };
+    s.rand.a = o.rand >>> 0;
+    // Ids are counted from page load: start past every id the run holds,
+    // so a monster or item made after loading never shares one.
+    for (const m of s.mons) ids = Math.max(ids, m.id);
+    const items = [...Object.values(s.hero.gear || {}), ...(s.hero.bag || []), ...(s.loot || []).map((l) => l.item || (l.pack && l.pack.item))];
+    for (const it of items) if (it) itemIds = Math.max(itemIds, it.id);
+    // An item's numbers come from its base, depth and affix rolls, under
+    // today's rules (a resistance ceiling, say): worked out again on load,
+    // never trusted from the save.
+    refreshItems(items);
+    view(s);
+    return s;
+  }
+
+  const R = {
+    packOf, placePack, heirlooms, heirPrice, RANK, DG,
+    packRun, unpackRun, saveFile, readSaveFile, rng, line, los, wall, monAt, dist, euclid, cheb, sees, SPELLS, spell, grow, shrink, costCap, capOf, flight,
+    setUps, upLv, upPrice, learnX, keepShare, lastX, coneTiles, heartOf, thriftOf, heatOf, burnLeft, iceShards, armsOf, frostAura,
+    hitsFor, earned, byHits, fitMastery, costOf, placedIn, freePoints, nextAt, inherit, kit, armourK, armourCut, afterArmour, castCost, priceOf, buy,
+    curve, tiersOf, potionAt, pickPotion, noticeOf, unaware, weaknesses, iceAt, dodgeOf, inFight, freshMastery, freshHero, freshRun, freshStats, derived, placed, statPrice, newLevel, view, act, rest, castBlock, MT, armourOf, resist, wardItem, seesMon, resType, resOf, pierceOf, RES, heroSpeed, weightsAt, isUtility,
+    schoolOf, lightOf, iceShell, sensed, auraX, spellMult, schoolSpells,
+    makeItem, itemMods, refreshItems, valueOf, sellPrice, salvageOf, slotAffixes, reforgeable, canReforge, reforgeOffers, startReforge, takeReforge, withMax, heroD, equip, unequip, sell, pickUp, lootName, shopName, shopPrice,
+  };
+  if (typeof module !== 'undefined') module.exports = R; else root.RULES = R;
+})(this);

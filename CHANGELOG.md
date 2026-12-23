@@ -1,0 +1,115 @@
+# Descendant: what changed
+
+## 1.2 (22 December)
+
+**A home on the web**
+- The game is at https://tomchang001.github.io/descendant/ now. New
+  versions appear there: reload the page to get them. 1.2 is the last zip.
+
+**Your save**
+- **Save file…**, on the character sheet's menu and in help: export your
+  save to a file, and import it in another browser or at another address.
+  Good as a backup, too, and how a save gets from the zip to the
+  website. The game's version shows under it.
+
+**Loot**
+- Epics drop five times as often: one item in ten, half as often as
+  rares (was one in fifty).
+- Salvaging an epic gives 2 ingots (was 5), since there are so many more
+  of them.
+- Light is free: a magic, rare or epic piece sometimes glows (+1 light)
+  on top of its other bonuses, instead of light taking one of them. Gear
+  gives +3 light at most.
+- New affix, **of the Elements**: fire, cold and storm resistance at
+  once, a third as strong as a single element's (12% a piece at most).
+
+**Spells**
+- **Ice Armor 1** soaks 6 plus 4% of your max health (up to 10% with
+  upgrades), so it grows with Constitution. It was a flat 6, 15 at most.
+  It also has a new upgrade for how long it lasts (100 up to 250 moves).
+
+**Screens**
+- Your gold, experience and ingots show under the character sheet's
+  menu, so you can see them at the merchant and when buying upgrades.
+- A hotbar slot's card now shows on top of the character sheet.
+- Explored walls are brighter, so they don't vanish on a dim screen.
+
+## 1.1 (20 December)
+
+Everything since 1.0 (15 December). A 1.0 save loads: any Charisma you
+placed comes back as points to place.
+
+**Two new places**
+- **The Goblin Warrens** (depths 15–35), opened by beating the Cave of
+  Abyss's boss. Much bigger levels with a scrolling view, a lot more
+  monsters, and a big step up in difficulty at the door. Two captives to
+  free: the Blacksmith and the Loremaster.
+- **The Frozen Vale** (depths 35–45), the first part of the Elemental
+  Valley, opened by the Loremaster once the Warrens' warlord falls. Every
+  monster resists cold. New monsters: frost jackal packs, frost wisps,
+  snow lurkers you can't see until they're beside you, frost shamans, and
+  the first dragon. The Rime Queen waits at the bottom.
+- **Elites** in every dungeon after the Trial: a monster with a trait in
+  its name (Swift, Ironhide, Frost-touched and others), three times the
+  health and a harder hit. Each one always drops an item and carries more
+  gold and experience.
+- The Trial of Beginners no longer has elementals on depths 4 and 5.
+
+**Spells**
+- **Shadow**, a new melee school, the Hollow Magister's prize in the Cave
+  of Abyss: Exploit (hits harder for each weakness on the monster),
+  Hamstring (cripples) and Stalk (sneak up on sleepers). It hits with your
+  weapon and Strength, not Intelligence.
+- **A second book for every school**, from the Loremaster in town
+  (20,000 gold):
+  - Arcane II: Mortar, Explosion, Mana Aura
+  - Fire II: Flame Fan, Ignite, Fire Heart
+  - Cold II: Ice Volley, Ice Burst, Ice Armor 2
+  - Storm II: Lightning, Tailwind, Thundercloud
+  - Shadow II: Shadow Leap, Answering Blade, Whetted Mind
+- Frozen Field replaces Freeze, and you can walk over your own ice.
+- Lance costs 8 mana. Ice Armor now hits back.
+
+**Fighting**
+- **Damage types and resistances**: physical, fire, cold and storm.
+  Monsters resist by kind. An elemental monster's hit on you is half its
+  element and half physical, so both armour and resistance count, and
+  the log says how much each one stopped.
+- Monster armour grows with depth; the big, slow ones carry the most.
+- Monsters you sense but can't see can be targeted (Tab), in a clear line.
+- You can't run (Shift) while a monster can see you.
+- Damage, armour, mana and rewards were rebalanced across the board.
+
+**Your character**
+- Charisma is gone (and with it the shop discounts). Dexterity gives
+  dodge; speed (Haste) comes from gear.
+- The Loremaster can teach your line to pass on more of each spell's
+  mastery (up to 35%), paid in experience.
+
+**Gear**
+- New affixes: Keen (+% weapon damage) and storm resistance. Epics can
+  roll Piercing, which ignores part of a monster's resistance.
+- Items drop per floor, shared among its monsters, rather than per kill.
+- A Pick up setting (Items page): choose which rarities you walk past
+  and leave on the floor.
+- **The Blacksmith's forge** in town, once he is free: salvage rares and
+  epics into ingots, and reforge one affix of a rare or epic.
+- Rares and epics sell for less.
+
+**Potions and scrolls**
+- Healing potions come in tiers by depth (+15 up to +240). One slot
+  drinks the smallest that covers what you're missing; right-click it to
+  keep to one tier.
+- Mana potions (+20) are found, not sold. Scrolls of Mapping drop about
+  one every two floors.
+
+**Getting started**
+- One-time tips in the log as things first happen: your first monster,
+  low health, gear, stairs, the merchant and so on.
+- Going down from camp with attribute points unplaced, or heirlooms left
+  in the chest, asks first. Enter again goes anyway.
+- Spells from a school you drop leave the hotbar, and the new school's
+  spells take their place.
+- The Spells page no longer flickers when you hover the +/− buttons.
+- Spell cards and the sheet count Fire Heart and Mana Aura.
+- A save that fails to load is never written over.
