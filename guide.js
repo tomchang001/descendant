@@ -151,7 +151,7 @@
         `<b>A second book for every school</b>, three new spells each: at the bottom of the Merchant page, ${num(S.tier2Price)} gold. Like the first books, it is learned for good.`,
         '<b>One hero has to carry all that gold.</b> A death leaves only part of it in the pack, and retiring loses it all. Once you have enough, go and buy.',
         `<b>His teaching</b> is at the bottom of the Stats page, for experience, from ${num(B.lineUps.prices[0])}. It is your line's for good.`,
-        `<b>A new dungeon</b>, the ${B.dungeons.vale.name}: the Dungeons page.`),
+        `<b>Two new dungeons</b>, the ${B.dungeons.vale.name} and the ${B.dungeons.cinder.name}: the Dungeons page. They are equally deep, so start with either.`),
       first: 'Buy the second book of the school you use most.',
       more: () => `<h3>What he teaches</h3>${table([
         [`<b>${B.lineUps.learn.name}</b>`, `Spells earn points faster: up to ${pct(B.lineUps.learn.per * B.lineUps.prices.length)} faster`],
@@ -159,9 +159,118 @@
         [`<b>${B.lineUps.last.name}</b>`, `Spells you cast on yourself last longer: up to ${1 + B.lineUps.last.per * B.lineUps.prices.length} times as long`],
       ])}<h3>Before the ${B.dungeons.vale.name}</h3>${ul(
         'Everything there is made of cold: cold spells do half damage to it, and its hits chill you.',
-        'Look for cold resistance on your gear, and take a school that isn\'t Cold.')}`,
+        'Look for cold resistance on your gear, and take a school that isn\'t Cold.')}<h3>Before the ${B.dungeons.cinder.name}</h3>${ul(
+        'Almost everything there is made of fire: fire spells do half damage to it, and its hits set you burning.',
+        'Burning ground hurts for as long as you stand on it. Step off.',
+        'Look for fire resistance on your gear, and take a school that isn\'t Fire.')}`,
     },
   ];
+
+  // ---- the bestiary (Tom, 2026-12-22: "we should consider a beastiary in
+  // the guide") ----
+  // What each kind does, from its data: the card by the map and the bestiary
+  // both say this, so they cannot disagree.
+  const low = (c) => col(S[c].color, S[c].name.toLowerCase());
+  const tags = (t) => [
+    t.element ? `resists ${low(t.element)} (half damage, ${{ fire: 'no burn or kindle', cold: 'no chill or hold', storm: 'no shock or silence' }[t.element]})` : null,
+    t.res ? `resists ${Object.entries(t.res).map(([c, v]) => `${low(c)} ${pct(v)}`).join(' and ')} too (damage only)` : null,
+    t.armour ? `armour ${pct(t.armour)}: ${low('arcane')} and staff hits lose that share (Lance half of it, Exploit none)` : null,
+    t.chills ? `its ${t.ai === 'ranged' ? 'bolt' : 'bite'} chills you (half speed, ${t.chills} moves)` : null,
+    t.sears ? `its hits burn you: ${pct(B.elements.sear.share)} of the hit again over ${B.elements.sear.turns} turns, less your fire resistance (only the biggest burn counts)` : null,
+    t.throws ? `hurls fire just as hard from up to ${t.throws} tiles: get out of its sight, not out of its reach` : null,
+    t.glows ? 'glows: you see it in the dark, down any clear line' : null,
+    t.ablaze ? `every ${t.ablaze.every}th attack instead sets the ground around you burning for ${t.ablaze.turns} turns` : null,
+    t.burst ? `bursts when it dies: x${t.burst.x} its hit on you if you are beside it, and ${pct(t.burst.share)} of its health in damage to every monster that is` : null,
+    t.trail ? 'leaves burning ground where it has been, and circles you as it bites' : null,
+    t.skirmish ? `shoots, then backs away if you are within ${t.skirmish} tiles` : null,
+    t.lurks ? 'unseen until it is beside you, or sensed, or hit; then seen for good' : null,
+    t.aura ? `its cold chills you within ${t.aura.radius} tiles of it, while it sees you (half speed)` : null,
+    t.ward ? `every ${t.ward.every} of its actions, wraps the monster nearest you within ${t.ward.range} tiles of it in ice that takes the next ${pct(t.ward.share)} of its health in damage` : null,
+    t.charge ? `charges along a row, column or diagonal from 2-${t.charge.range} tiles: x${t.charge.x} its hit, and you are thrown back ${t.charge.push}; then not for ${t.charge.every} of its actions` : null,
+    t.breath ? `breathes ${t.element === 'cold' ? 'frost' : t.element} within ${t.breath.range} tiles every ${t.breath.every} of its actions: x${t.breath.x} its hit` : null,
+    t.split ? `splits into ${t.split} of its kind when it dies` : null,
+    t.pack ? `hunts in packs of ${t.pack[0]}–${t.pack[1]}` : null,
+    t.drain ? `every hit that lands also drains ${t.drain} of your mana` : null,
+  ].filter(Boolean);
+  const pace = (t) => t.speed > 1 ? `Fast: ${t.speed} moves a turn.` : t.speed <= 0.5 ? 'Slow: moves every other turn.' : t.speed < 1 ? `Slowish: ${Math.round(t.speed * 4)} moves in 4 turns.` : 'One move a turn.';
+  const kindLine = (t) => [`${t.family} family`, t.living ? 'living' : 'not living', t.heavy ? 'heavy' : null].filter(Boolean).join(' · ');
+
+  // [what you see on meeting it, how to fight it once you know it]. Words
+  // only: a number here would be typed, and rot.
+  const BEASTS = {
+    rat: ['Small, quick and always hungry.', 'You can\'t outrun it, and its bite is tiny. Stand still, let it come, and don\'t waste much mana on it.'],
+    archer: ['Bones, a bow and good eyes. It shoots further than you can.', 'Don\'t trade shots in the open. Step round a corner and it has to come to you.'],
+    jackal: ['Weak alone, and never alone.', 'Fight in a doorway or a corridor, where only one can reach you at a time. Anything that hits a group does well.'],
+    beetle: ['A shell on legs. It takes its time noticing you.', 'Your staff and arcane spells bounce off some of that shell. Fire, cold and storm go straight through it.'],
+    brute: ['Huge and slow. One swing is most of a new hero.', 'Never stand next to it. Hit it, step back, and hit it again: it moves once for every two of your steps.'],
+    warden: ['A dead soldier still walking its round, in what is left of its armour.', 'It only walks up and hits. Start early, and use something other than arcane if you can.'],
+    ghoul: ['Quick, hungry, and in twos and threes.', 'As with jackals: find a corridor, or hit them all at once.'],
+    wraith: ['Something cold that wants what is in your head more than your blood.', 'Every touch takes mana, so spend yours first. Kill it before it reaches you, and before anything else.'],
+    colossus: ['A dozen skeletons that agreed on one shape.', 'It is slow, so keep your distance and take your time. Its armour blunts arcane.'],
+    magister: ['A wizard who emptied himself out and kept going.', 'He is a little slower than you. Lead him round a loop of rooms: out of his sight your mana comes back.'],
+    goblin: ['Small, loud, and never fewer than three.', 'Hold a doorway. A spell that hits the whole pack is worth its mana here.'],
+    goblinArcher: ['It hides behind the others and shoots over them.', 'Break its line of sight, or kill it first while the pack is still on its way.'],
+    hexer: ['A goblin with a grudge and a little learning.', 'It drains your mana from a distance. Put it at the top of the list, or a wall between you.'],
+    orc: ['The Warrens\' ordinary soldier. There is nothing ordinary about being hit by one.', 'Its armour takes a share of arcane and staff hits. Slow it, and don\'t fight two at once.'],
+    ogre: ['It has to turn sideways for most doors.', 'It is slow, and you are not. Hit it and step away, and don\'t let its friends pin you beside it. Shadow ignores its armour.'],
+    warlord: ['The one the orcs are afraid of.', 'Half of every arcane hit is lost on his armour. Deal with his guards first, then keep him slowed or keep walking.'],
+    frostJackal: ['A jackal with ice in its coat. The cold in its bite stays with you.', 'Chilled, you can\'t get away from the rest of the pack. Hold a corridor, and burn them.'],
+    frostWisp: ['A cold light that keeps its distance.', 'Its bolts chill, so the ones behind it catch you. Take away its line of sight, or take it out first.'],
+    snowLurker: ['There was nothing there a moment ago.', 'Sense Monsters shows it. So does any area spell on ground you don\'t trust.'],
+    frostShaman: ['It does not fight much. It makes sure the others can.', 'Kill it first. If you can\'t reach it, switch to something that isn\'t wrapped in ice.'],
+    glacierMammoth: ['It lowers its head when you stand in front of it.', 'It charges only along a straight line or a diagonal. Stay a step off its line, or right beside it.'],
+    iceGolem: ['A walking piece of the glacier.', 'Very slow, very tough. Fire and storm hit it in full, and Shadow ignores its armour.'],
+    frostWhelp: ['A dragon. A small one.', 'Everything does a little less to it. Fight it from further off than its breath, or stay out of its sight between breaths.'],
+    rimeQueen: ['Wherever she walks, it is winter.', 'Near her you are at half speed, so don\'t be near her. She is slower than you: strike from range and keep backing off.'],
+    cinderHound: ['A pack of embers with teeth.', 'Hold a corridor. If a flame wisp is among them, kill the wisp and let it do the work.'],
+    fireImp: ['It shoots, giggles and hops back.', 'Don\'t chase it: that is the idea. Go round a corner, or slow it.'],
+    slagBeetle: ['A furnace in a shell.', 'Its shell blunts arcane and its heat halves fire. Cold, storm and Shadow all work.'],
+    flameWisp: ['It drifts towards you, looking pleased about something.', 'It explodes when it dies. Kill it at a distance, best of all next to its friends.'],
+    magmaCrawler: ['The floor behind it is on fire.', 'It circles you as it bites, and closes a ring of fire. Move after every bite, or kill it on the way in.'],
+    obsidianBrute: ['Black glass, all the way through.', 'The one thing here that isn\'t fire: fire works on it, and armour, not resistance, is what helps you. Slow enough to walk away from.'],
+    fireWhelp: ['The frost whelp\'s cousin, with a worse temper.', 'Everything does a little less to it. Stay further off than its breath reaches.'],
+    cinderKing: ['He has not moved. He doesn\'t have to.', 'You can\'t outrun what he throws. Use walls and corners, and step off burning ground at once. Bring fire resistance.'],
+  };
+  // How many kills make a kind's page whole, and whether it is. An entry is
+  // { n: kills, old }: old, a kind from a dungeon conquered before kills
+  // were counted (game.js), known without them.
+  const need = (k) => B.monsters[k].boss ? B.bestiary.boss : B.bestiary.full;
+  const knows = (k, e) => !!e && (!!e.old || e.n >= need(k));
+  // The kinds of a dungeon, in the order they are met, its boss last; and
+  // the depths each is found on.
+  function roster(d) {
+    const D = B.dungeons[d], at = {};
+    let from = D.top;
+    for (const [to, w] of D.weights) { for (const k of Object.keys(w)) (at[k] = at[k] || [from, to])[1] = Math.min(to, D.bottom); from = to + 1; }
+    if (D.boss) at[D.boss.k] = [D.bottom, D.bottom];
+    return at;
+  }
+  const letter = (t) => `<span class="glyph" style="color:${t.color}">${t.ch}</span>`;
+  // The page. beasts: the line's entries by kind; open: the dungeons it may
+  // enter (no other is named); at: the kind chosen.
+  function bestiary(beasts, open, at) {
+    const rosters = open.map((d) => [d, roster(d)]), all = rosters.flatMap(([, r]) => Object.keys(r));
+    const pick = beasts[at] && all.includes(at) ? at : all.find((k) => beasts[k]);
+    const list = rosters.map(([d, r]) => {
+      const ks = Object.keys(r);
+      return `<h3>${B.dungeons[d].name} <span class="muted small">${ks.filter((k) => beasts[k]).length} of ${ks.length} met</span></h3><div class="kinds">${ks.map((k) => beasts[k]
+        ? `<button data-do="beast" data-v="${k}" class="${k === pick ? 'on' : ''}">${letter(B.monsters[k])} ${B.monsters[k].name}${knows(k, beasts[k]) ? '' : ' <span class="muted small">…</span>'}</button>`
+        : '<button disabled><span class="glyph">?</span> ???</button>').join('')}</div>`;
+    }).join('');
+    return `<div class="beasts"><div>${list}</div><div>${pick ? entry(pick, beasts[pick], rosters) : '<div class="muted">Nothing met yet. Every monster you see gets a page here, and it is your whole line\'s to keep.</div>'}</div></div>`;
+  }
+  function entry(k, e, rosters) {
+    const t = B.monsters[k], [what, how] = BEASTS[k], left = need(k) - e.n, grown = (v, d) => Math.round(v * (1 + B.spawn.depthGrow * (d - 1)));
+    const upTo = (v, [a, b]) => { const x = grown(v, a), y = grown(v, b); return x === y ? `${x}` : `${x}–${y}`; };
+    const where = rosters.filter(([, r]) => r[k]).map(([d, r]) => [d, r[k]]), depths = ([a, b]) => a === b ? `depth ${a}` : `depths ${a}–${b}`;
+    const head = `<div class="card beast"><div class="big">${letter(t)}</div><div><b>${t.name}</b> <span class="muted small">${t.boss ? 'boss · ' : ''}${kindLine(t)}</span><div>${what}</div></div></div>
+      <div class="muted small">${where.map(([d, r]) => `${B.dungeons[d].name}, ${depths(r)}`).join('; ')} · killed by your line: ${e.n}${e.old ? ' (counted since version 1.4)' : ''}</div>`;
+    if (!knows(k, e)) return `<div class="guide">${head}<p class="muted">${left === 1 ? 'Kill it once' : `Kill ${left}`}${e.n ? ' more' : ''} to learn its health, its hit and how to fight it.</p></div>`;
+    return `<div class="guide">${head}
+      <table><tr><td></td><td class="muted">Health</td><td class="muted">Hits for</td></tr>${where.map(([d, r]) => `<tr><td>${depths(r)[0].toUpperCase()}${depths(r).slice(1)}</td><td>${upTo(t.hp, r)}</td><td>${upTo(t.dmg, r)}</td></tr>`).join('')}</table>
+      ${ul(`${pace(t)}${t.ai === 'ranged' ? ` Shoots from up to ${t.range} tiles.` : ''} Notices you within ${t.detect}.`, ...tags(t).map((x) => `${x[0].toUpperCase()}${x.slice(1)}.`))}
+      <div class="first"><b>How to fight it:</b> ${how}</div></div>`;
+  }
 
   // ---- the change notes ----
   // The What's new page is CHANGELOG.md itself, read by the page: written
@@ -198,7 +307,7 @@
   }
 
   const GUIDE = {
-    notes,
+    notes, tags, pace, kindLine, BEASTS, need, knows, roster, bestiary,
     SECTIONS,
     // The sections this line may read, in order.
     open: (q) => SECTIONS.filter((x) => x.open(q)),

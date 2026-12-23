@@ -14,7 +14,10 @@
   // title typed by hand said "test 14" until 1.2 was live (Tom, 2026-12-22).
   document.title = `Descendant ${B.version}`;
   const cv = document.getElementById('cv'), cx = cv.getContext('2d');
-  cv.width = B.level.w * T; cv.height = B.level.h * T;
+  // The map's size in the page's own pixels, whatever the screen makes of
+  // them: everything on the canvas is drawn in these.
+  const MW = B.level.w * T, MH = B.level.h * T;
+  cv.style.width = MW + 'px'; cv.style.height = MH + 'px';
   const $ = (id) => document.getElementById(id);
   // Each panel is written through .view, which touches the page only when
   // the markup changed. Rewriting on every redraw replaced the slot button
@@ -99,6 +102,11 @@
   // a load: a save from before the guide (2026-12-22), whose open sections
   // are marked read below, once what is open can be asked.
   let cards = {};
+  // The bestiary: every kind of monster the line has met, { n: kills }, by
+  // key (guide.js bestiary). Null after a load from before it (2026-12-22):
+  // kills were never counted by kind, so it starts from the dungeons
+  // conquered, below. beastAt: the kind its page shows, the latest news.
+  let beasts = {}, beastAt = null;
   // The version whose change notes this player has seen: this one for a new
   // player, to whom nothing is news.
   let seen = B.version;
@@ -113,6 +121,7 @@
     // A save from before tips with a death or a conquest behind it is a
     // player who knows the game: it gets none of them.
     cards = sv.cards || null;
+    beasts = sv.beasts ? Object.fromEntries(Object.entries(sv.beasts).filter(([k, e]) => Object.hasOwn(B.monsters, k) && e).map(([k, e]) => [k, { n: Math.max(0, Math.floor(e.n) || 0), ...(e.old ? { old: 1 } : {}) }])) : null;
     seen = sv.seen || null;
     if (sv.tips) tips = sv.tips;
     else if ((sv.line && sv.line.length) || (sv.quests && sv.quests.conquer)) tips = { old: 1 };
@@ -160,7 +169,7 @@
   // The reload fires pagehide, which saves, and that would write this line
   // over the one just brought in.
   let replaced = false;
-  const save = () => broken || replaced ? undefined : localStorage.setItem(KEY, JSON.stringify({ mastery, stats, bank, life, line, known, schools, bars, chest, heirsBought, quests, pack, waypoints, entry, leave, ingots, potPin, tips, cards, seen,
+  const save = () => broken || replaced ? undefined : localStorage.setItem(KEY, JSON.stringify({ mastery, stats, bank, life, line, known, schools, bars, chest, heirsBought, quests, pack, waypoints, entry, leave, ingots, potPin, tips, cards, beasts, seen,
     run: s && !s.over && (!camp || alive()) ? { s: R.packRun(s), log: log.slice(-100), banked, cur, town: camp } : null }));
   const budget = () => B.stats.budget + bank.bought;
 
@@ -345,7 +354,7 @@
   // and the Cave of Abyss opens.
   function toTown(how) {
     const H = s.hero, D = R.heroD(H);
-    H.hp = D.hp; H.mp = D.mp; s.go = null; s.trading = false;
+    H.hp = D.hp; H.mp = D.mp; delete H.burn; s.go = null; s.trading = false;
     const first = how === 'portal' && s.dungeon === 'trial' && !quests.conquer;
     if (first) quests.conquer = true;
     camp = true; sheet = false; page = 'dungeons'; target = null;
@@ -619,7 +628,20 @@
     }
     log = log.slice(-500);
   }
+  // Monsters seen and killed, to the bestiary. The rules count a run's kills
+  // by kind (s.run.slain); taken from there each time, so none counts twice.
+  function noteBeasts() {
+    const add = (k) => { beastAt = k; const b = B.monsters[k]; return `the ${b.boss ? b.name : b.name.toLowerCase()}`; };
+    for (const m of visible()) if (!beasts[m.k]) { beasts[m.k] = { n: 0 }; say([{ t: 'muted', msg: `New in your bestiary: ${add(m.k)}.` }]); }
+    for (const [k, n] of Object.entries(s.run.slain || {})) {
+      const e = beasts[k] = beasts[k] || { n: 0 }, knew = GUIDE.knows(k, e);
+      e.n += n;
+      if (!knew && GUIDE.knows(k, e)) say([{ t: 'good', msg: `You know ${add(k)} now: how to fight it is in your bestiary (the Guide page).` }]);
+    }
+    delete s.run.slain;
+  }
   function after() {
+    noteBeasts();
     // Experience goes to the bank as it is earned: a death loses none.
     if (s.run.xp > banked) { bank.xp += s.run.xp - banked; banked = s.run.xp; }
     if (s.over === 'dead' && !fell) mourn();
@@ -798,6 +820,27 @@
     }
     if (k === 'f') quickCast();
   });
+  // The page grows with the window (Tom, 2026-12-22: "I'd like the current
+  // scaling to be the minimum size"). zoom is how many times its own size it
+  // is drawn: never under 1, never past what fits the window whole. Same
+  // tiles in view at every size, so a big screen is no advantage. What is
+  // left over sideways goes to the log (index.html).
+  // CSS zoom, not a transform: text is laid out again at its real size, so
+  // it stays sharp. The map is redrawn at the screen's true pixels for the
+  // same reason, in steps of a whole pixel a tile, or seams show between
+  // tiles. Mouse and getBoundingClientRect are in screen pixels, style.left
+  // and offsetWidth in the page's: divide by zoom going from one to the other.
+  let zoom = 1, sharp = 0;
+  function fitPage() {
+    const left = $('left'), dpr = devicePixelRatio || 1;
+    const room = Math.min((innerWidth - 1) / (left.offsetWidth + 360 + 42), (innerHeight - 1) / (left.offsetHeight + 28));
+    zoom = Math.max(1, Math.floor(room * T * dpr) / (T * dpr));
+    document.documentElement.style.setProperty('--zoom', zoom);
+    const k = Math.round(T * zoom * dpr) / T;
+    // Setting a canvas's size wipes it, so only when it changes.
+    if (k !== sharp) { sharp = k; cv.width = Math.round(MW * k); cv.height = Math.round(MH * k); draw(); }
+  }
+  addEventListener('resize', fitPage);
   // The tile under the pointer, in the view (vx, vy) and on the map.
   const tileAt = (ev) => {
     const r = cv.getBoundingClientRect();
@@ -843,6 +886,7 @@
       case 'page': page = v; backTo = null; draw(); break;
       case 'news': newsAt = v; draw(); $('sheet').scrollTop = 0; break;
       case 'guide': guideAt = v; draw(); $('sheet').scrollTop = 0; break;
+      case 'beast': beastAt = v; draw(); break;
       case 'readCard': { const at = card; shutCard(); openGuide(at); draw(); break; }
       case 'shutCard': shutCard(); draw(); break;
       case 'cancel': modal = null; asking = null; draw(); break;
@@ -913,7 +957,7 @@
     bars = [Array(10).fill(null), Array(10).fill(null)];
     chest = []; heirsBought = 0; quests = {}; pack = null; page = 'stats'; waypoints = {}; entry = { d: 'trial', depth: 1 }; ingots = 0;
     // The cards again, unlike the tips: they say what THIS line has opened.
-    cards = {}; guideAt = 'moving';
+    cards = {}; beasts = {}; beastAt = null; guideAt = 'moving';
     modal = null; newRun(); camp = true; save(); draw();
   }
   // Hovering a slot shows its spell's card (and its growth buttons).
@@ -995,7 +1039,8 @@
     // the spells' points always match what is worn when anything is drawn.
     R.fitMastery(mastery, s.hero);
     const H = s.hero, sp = cur ? R.spell(mastery, cur) : null, aimed = sp && sp.kind !== 'self' && sp.kind !== 'area';
-    cx.fillStyle = '#000'; cx.fillRect(0, 0, cv.width, cv.height);
+    cx.setTransform(sharp || 1, 0, 0, sharp || 1, 0, 0);
+    cx.fillStyle = '#000'; cx.fillRect(0, 0, MW, MH);
     follow();
     cx.save(); cx.translate(-cam.x * T, -cam.y * T);
     for (let y = cam.y; y < Math.min(s.h, cam.y + B.level.h); y++) for (let x = cam.x; x < Math.min(s.w, cam.x + B.level.w); x++) {
@@ -1018,6 +1063,17 @@
       const full = Math.round(R.spell(mastery, 'field').blows), a = s.vis[i] ? 0.25 + 0.35 * Math.min(1, b.hits / full) : 0.15;
       cx.fillStyle = `rgba(190,232,255,${a})`; cx.fillRect(b.x * T + 2, b.y * T + 2, T - 4, T - 4);
       cx.strokeStyle = s.vis[i] ? '#e0f8ff' : '#6a7c88'; cx.strokeRect(b.x * T + 2.5, b.y * T + 2.5, T - 5, T - 5);
+    }
+    // Burning ground (the Cinder Fields): brighter the longer it has left,
+    // a dull red where it is only remembered.
+    for (const f of s.fire || []) {
+      const i = f.y * s.w + f.x;
+      if (!s.seen[i]) continue;
+      cx.fillStyle = s.vis[i] ? `rgba(255,96,32,${0.22 + 0.06 * Math.min(5, f.left)})` : 'rgba(150,60,30,.2)';
+      cx.fillRect(f.x * T + 1, f.y * T + 1, T - 2, T - 2);
+      if (!s.vis[i]) continue;
+      cx.fillStyle = 'rgba(255,190,80,.75)'; cx.font = 'bold 12px monospace'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+      cx.fillText('^', C(f.x), C(f.y) + 3);
     }
     // Thundercloud (storm II): the tiles it strikes, shaded, a dashed
     // circle round them, and its turns left in the corner.
@@ -1144,14 +1200,14 @@
     if (fx.length) requestAnimationFrame(draw);
     // A death: said on the map, read, then any key for the camp.
     if (s.over === 'dead' && !camp) {
-      cx.fillStyle = 'rgba(0,0,0,.65)'; cx.fillRect(0, cv.height / 2 - 44, cv.width, 88);
+      cx.fillStyle = 'rgba(0,0,0,.65)'; cx.fillRect(0, MH / 2 - 44, MW, 88);
       cx.fillStyle = '#e88a7a'; cx.font = 'bold 20px system-ui';
       const f = fell || {}, kept = R.SPELLS.filter((k) => f.passed && f.passed[k].passed >= 1)
         .map((k) => `${B.spells[k].name} ${f.passed[k].passed} hits`).join(', ');
-      cx.fillText(`${f.name || 'You'}, generation ${f.gen || 1}, fell on depth ${s.depth} after ${s.run.kills} kill${s.run.kills === 1 ? '' : 's'}.`, cv.width / 2, cv.height / 2 - 22);
-      cx.fillText(kept ? `${life.name} inherits ${kept}.` : `${life.name} inherits nothing yet.`, cv.width / 2, cv.height / 2 + 2);
+      cx.fillText(`${f.name || 'You'}, generation ${f.gen || 1}, fell on depth ${s.depth} after ${s.run.kills} kill${s.run.kills === 1 ? '' : 's'}.`, MW / 2, MH / 2 - 22);
+      cx.fillText(kept ? `${life.name} inherits ${kept}.` : `${life.name} inherits nothing yet.`, MW / 2, MH / 2 + 2);
       cx.fillStyle = '#9aa0b2'; cx.font = '15px system-ui';
-      cx.fillText(`Press any key for ${town() ? 'town' : 'the camp'}.`, cv.width / 2, cv.height / 2 + 28);
+      cx.fillText(`Press any key for ${town() ? 'town' : 'the camp'}.`, MW / 2, MH / 2 + 28);
     }
     panels();
   }
@@ -1319,6 +1375,7 @@
     if (bf.heart) on.push(`<div style="color:${B.spells.fireHeart.color}">Fire heart: fire −${Math.round(bf.heart.save * 100)}% mana, +${Math.round((bf.heart.hot || 0) * 100)}% damage · <b>${bf.heart.left}</b></div>`);
     if (bf.aura) on.push(`<div style="color:${B.spells.aura.color}">Mana aura: spells +${Math.round((bf.aura.x - 1) * 1000) / 10}%, ${Math.round(bf.aura.reserve * 100)}% held · <b>${bf.aura.left}</b></div>`);
     if (bf.chill) on.push(`<div style="color:${B.monsters.frostJackal.color}">Chilled: half speed · <b>${bf.chill.left}</b></div>`);
+    if (H.burn && !camp) on.push(`<div style="color:${B.spells.fireball.color}">Burning: ${H.burn.per} a turn · <b>${H.burn.left}</b></div>`);
     $('buffs').view = on.join('');
     $('buffs').style.display = on.length ? '' : 'none';
     // Under the map: health and mana, side by side.
@@ -1349,8 +1406,8 @@
     if (tip) {
       tipEl.view = tip; tipEl.style.display = '';
       const st = $('stage').getBoundingClientRect(), r = cv.getBoundingClientRect();
-      const px = r.left + (hover.x - cam.x + 1) * r.width / B.level.w - st.left + 8, py = r.top + (hover.y - cam.y) * r.height / B.level.h - st.top;
-      tipEl.style.left = Math.min(px, st.width - 270) + 'px'; tipEl.style.top = Math.min(py, st.height - tipEl.offsetHeight - 8) + 'px';
+      const px = (r.left - st.left) / zoom + (hover.x - cam.x + 1) * T + 8, py = (r.top - st.top) / zoom + (hover.y - cam.y) * T;
+      tipEl.style.left = Math.min(px, st.width / zoom - 270) + 'px'; tipEl.style.top = Math.min(py, st.height / zoom - tipEl.offsetHeight - 8) + 'px';
     } else tipEl.style.display = 'none';
     // The target, pinned under the top-left line when nothing is hovered.
     // Compact: the full card hid too much map in the corner; hover for it.
@@ -1387,13 +1444,18 @@
     // the bars, so a slot at the far right gets the card ending above it.
     if (hk) {
       const sl = $('bar' + slotHover[0]).children[slotHover[1]], bx = $('bars').getBoundingClientRect();
-      if (sl) $('slotCard').style.left = Math.max(0, Math.min(sl.getBoundingClientRect().left - bx.left, bx.width - $('slotCard').offsetWidth)) + 'px';
+      if (sl) $('slotCard').style.left = Math.max(0, Math.min((sl.getBoundingClientRect().left - bx.left) / zoom, bx.width / zoom - $('slotCard').offsetWidth)) + 'px';
     }
 
     // The sheet: at camp (everything moves) or mid-run (+ only).
     const showSheet = camp || sheet;
     $('sheet').style.display = showSheet ? '' : 'none';
-    if (showSheet) $('sheet').view = sheetHtml();
+    if (showSheet) {
+      $('sheet').view = sheetHtml();
+      // The banner's height varies (the line's row, a wrap): what stays put
+      // beside a scrolling page is pinned right under it, so never moves.
+      $('sheet').style.setProperty('--head', $('sheet').firstElementChild.getBoundingClientRect().height / zoom + 'px');
+    }
     // The merchant, while you stand at his counter.
     const showShop = s.trading && !s.over && !camp && !sheet && !modal;
     $('shop').style.display = showShop ? '' : 'none';
@@ -1444,30 +1506,17 @@
     const t = R.MT(m), H = s.hero;
     const states = `${m.awake ? '<span class="t-bad">Awake.</span>' : '<span class="muted">Asleep.</span>'}${m.chill > 0 ? ` <span style="color:${B.spells.frost.color}">Chilled ${Math.ceil(m.chill)}.</span>` : ''}${m.crippled > 0 ? ` <span style="color:${B.spells.hamstring.color}">Crippled ${Math.ceil(m.crippled)}.</span>` : ''}${m.frozen > 0 ? ` <span style="color:#e0f8ff">Frozen ${Math.ceil(m.frozen)}.</span>` : ''}${m.burns && m.burns.length ? ` <span style="color:${B.spells.fireball.color}">Burning ${m.burns.reduce((a, b) => a + b.per, 0)} a turn.</span>` : ''}${m.kindled > 0 ? ` <span style="color:${B.spells.flame.color}">Kindled ${Math.ceil(m.kindled)}.</span>` : ''}${m.ward > 0 ? ` <span style="color:#bfeaff">Iced: ${m.ward} to break.</span>` : ''}`;
     // Tags (test 10): what the monster makes of each school, said plainly.
-    const E = B.elements, sc = B.schools, col = (c) => `<b style="color:${sc[c].color}">${sc[c].name.toLowerCase()}</b>`;
-    const tags = [
-      t.element ? `resists ${col(t.element)} (half damage, ${{ fire: 'no burn or kindle', cold: 'no chill or hold', storm: 'no shock or silence' }[t.element]})` : null,
-      t.res ? `resists ${Object.entries(t.res).map(([c, v]) => `${col(c)} ${Math.round(v * 100)}%`).join(' and ')} too (damage only)` : null,
-      R.armourOf(m) ? `armour ${Math.round(R.armourOf(m) * 100)}%: ${col('arcane')} and staff hits lose that share (Lance half of it, Exploit none)` : null,
-      t.chills ? `its ${t.ai === 'ranged' ? 'bolt' : 'bite'} chills you (half speed, ${t.chills} moves)` : null,
-      t.lurks ? 'unseen until it is beside you, or sensed, or hit; then seen for good' : null,
-      t.aura ? `its cold chills you within ${t.aura.radius} tiles of it, while it sees you (half speed)` : null,
-      t.ward ? `every ${t.ward.every} of its actions, wraps the monster nearest you within ${t.ward.range} tiles of it in ice that takes the next ${Math.round(t.ward.share * 100)}% of its health in damage` : null,
-      t.charge ? `charges along a row, column or diagonal from 2-${t.charge.range} tiles: x${t.charge.x} its hit, and you are thrown back ${t.charge.push}; then not for ${t.charge.every} of its actions` : null,
-      t.breath ? `breathes ${t.element === 'cold' ? 'frost' : t.element} within ${t.breath.range} tiles every ${t.breath.every} of its actions: x${t.breath.x} its hit` : null,
-      t.split ? `splits into ${t.split} of its kind when it dies` : null,
-      t.pack ? `hunts in packs of ${t.pack[0]}–${t.pack[1]}` : null,
-    ].filter(Boolean);
-    if (t.drain) tags.push(`every hit that lands also drains ${t.drain} of your mana`);
+    // The words are guide.js's, shared with the bestiary.
+    const col = (c) => `<b style="color:${B.schools[c].color}">${B.schools[c].name.toLowerCase()}</b>`, tags = GUIDE.tags(t);
     if (m.guard) tags.unshift(`guards ${m.guard}'s pack: half again as hardy, twice the experience`);
     if (m.escort) tags.unshift('the boss\'s escort: half again as hardy, twice the experience');
     if (t.boss) tags.unshift('boss: its death opens the way out');
     if (m.elite) { const E = B.elites; tags.unshift(`<b style="color:${E.color}">elite</b>, ${E.traits[m.elite].name.toLowerCase()} (${E.traits[m.elite].text}): x${E.hp} health, x${E.dmg} its hit, x${E.xp} experience and gold, and it always drops an item`); }
-    const kind = [t.family + ' family', t.living ? 'living' : 'not living', t.heavy ? 'heavy' : null].filter(Boolean).join(' · ');
+    const kind = GUIDE.kindLine(t);
     const short = [m.elite ? `<b style="color:${B.elites.color}">elite</b>` : null, t.element ? col(t.element) : null, R.armourOf(m) ? `armour ${Math.round(R.armourOf(m) * 100)}%` : null].filter(Boolean).join(' · ');
     if (compact) return `<div class="row small"><b style="color:#8fa8ff">${t.name}</b><span>${m.hp} / ${m.max}</span></div>${bar(m.hp, m.max, '#e05a4a')}<div class="small">${short ? short + ' · ' : ''}${states}</div>`;
     return `<h3>${t.name} <span class="muted small">${kind}</span></h3>${bar(m.hp, m.max, '#e05a4a')}<div class="row"><span>Health</span><span>${m.hp} / ${m.max}</span></div>
-      <div class="muted">Hits for ${m.dmg}${t.ai === 'ranged' ? `, from up to ${t.range} tiles` : ''}. ${t.speed > 1 ? `Fast: ${t.speed} moves a turn.` : t.speed <= 0.5 ? 'Slow: moves every other turn.' : t.speed < 1 ? `Slowish: ${Math.round(t.speed * 4)} moves in 4 turns.` : 'One move a turn.'} Notices you within ${!m.awake && R.noticeOf(m, H) !== t.detect ? `${R.noticeOf(m, H)} (${m.hazed ? 'lost you in the mist' : 'you are stalking'}; ${t.detect} otherwise)` : t.detect}.${castable().includes('exploit') && R.weaknesses(m).length ? ` <span style="color:${B.spells.exploit.color}">Weak: ${R.weaknesses(m).join(', ')}.</span>` : ''} Worth ${m.xp} experience.</div>
+      <div class="muted">Hits for ${m.dmg}${t.ai === 'ranged' ? `, from up to ${t.range} tiles` : ''}. ${GUIDE.pace(t)} Notices you within ${!m.awake && R.noticeOf(m, H) !== t.detect ? `${R.noticeOf(m, H)} (${m.hazed ? 'lost you in the mist' : 'you are stalking'}; ${t.detect} otherwise)` : t.detect}.${castable().includes('exploit') && R.weaknesses(m).length ? ` <span style="color:${B.spells.exploit.color}">Weak: ${R.weaknesses(m).join(', ')}.</span>` : ''} Worth ${m.xp} experience.</div>
       ${tags.length ? `<div class="small">${tags.map((x) => x[0].toUpperCase() + x.slice(1)).join('. ')}.</div>` : ''}
       <div>${states}</div>`;
   }
@@ -1608,8 +1657,8 @@
   }
   function placeItemCard() {
     const el = $('itemCard'), w = el.offsetWidth, h = el.offsetHeight;
-    el.style.left = Math.min(mouse.x + 16, innerWidth - w - 8) + 'px';
-    el.style.top = Math.max(8, Math.min(mouse.y + 16, innerHeight - h - 8)) + 'px';
+    el.style.left = Math.min(mouse.x / zoom + 16, innerWidth / zoom - w - 8) + 'px';
+    el.style.top = Math.max(8, Math.min(mouse.y / zoom + 16, innerHeight / zoom - h - 8)) + 'px';
   }
   // ---- the sheet's pages (the menu pass) ----
   // Test 14: Dungeons once there is a town (readable mid-run; entered from
@@ -1671,7 +1720,7 @@
       for (const [dp, who] of Object.entries(D.captives || {})) if (who === 'smith') q.push({ done: rescued('smith'), name: 'Free the Blacksmith', what: `The ${D.name} hold him on depth ${dp}, forging their blades. Reach him.`,
         reward: `Five more heirloom places, bought with experience (${B.items.heirloom.smith.join(', ')}), and his forge in town: reforge an affix of a rare or an epic, and break epics into the ingots it takes.` });
       const he = D.boss.k === 'rimeQueen' ? 'she' : 'he', El = D.bossDrop && B.schools[D.bossDrop].name.toLowerCase();
-      q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${he} does not wait alone.`,
+      q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.throws ? `${he[0].toUpperCase() + he.slice(1)} hurls fire as far as ${bossT.throws} tiles, so running won't help: use walls; ` : bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${he} does not wait alone.`,
         reward: D.prize ? `${S ? S.book : 'A book'}: a taboo school, sold nowhere. The way out opens where he falls.` : D.frees === 'loremaster' ? 'The Loremaster, freed: books, and what your line was never told. The way out opens where he falls.'
           : D.bossDrop ? `Every time ${he} falls, a piece against the ${El}: ${El} resistance on a rare, or ${El} Pierce on an epic. The way out opens where ${he} falls.` : `The way out opens where ${he} falls.` });
     }
@@ -1702,8 +1751,10 @@
   }
   // The guide's page: the sections open to the line, one at a time.
   function guidePage() {
-    const open = GUIDE.open(deeds()), x = open.find((x) => x.k === guideAt) || open[0];
-    return `<div class="tools">${open.map((o) => `<button data-do="guide" data-v="${o.k}" class="${o === x ? 'on' : ''}">${o.title}</button>`).join('')}</div>
+    const open = GUIDE.open(deeds()), book = guideAt === 'bestiary', x = book ? null : open.find((x) => x.k === guideAt) || open[0];
+    const tabs = `<div class="tools">${[...open, { k: 'bestiary', title: 'Bestiary' }].map((o) => `<button data-do="guide" data-v="${o.k}" class="${o === x || (book && o.k === 'bestiary') ? 'on' : ''}">${o.title}</button>`).join('')}</div>`;
+    if (book) return tabs + GUIDE.bestiary(beasts, B.dungeons.order.filter(dungeonOpen), beastAt);
+    return `${tabs}
       <div class="guide"><h2>${x.title}</h2>${x.lead()}${GUIDE.first(x)}${x.more ? x.more() : ''}</div>
       ${open.length < GUIDE.SECTIONS.length ? '<div class="muted small" style="margin-top:14px">More pages open here as your line gets deeper.</div>' : ''}`;
   }
@@ -1794,10 +1845,11 @@
     const NAMES = { stats: 'Stats', spells: 'Spells', items: 'Items', quests: 'Quests', dungeons: 'Dungeons', merchant: 'Merchant', forge: 'Forge', guide: 'Guide', news: 'What\'s new' };
     const badge = { stats: left > 0 ? left : '', spells: spellPts ? '•' : '', items: '', quests: pack ? '!' : '', dungeons: '', merchant: '', forge: '', guide: '', news: seen === B.version ? '' : '•' };
     const menu = pages().map((p, i) => `<button data-do="page" data-v="${p}" class="${p === page ? 'on' : ''}"><span class="k">${i + 1}</span>${NAMES[p]}${badge[p] !== '' ? ` <b class="t-good">${badge[p]}</b>` : ''}</button>`).join('');
-    // The purse, under the menu (Tom, 2026-12-21): the sheet covers the top
-    // bar, so gold and experience were out of sight exactly where they are
-    // spent (the merchant, the forge, bought points, the Loremaster). The
-    // menu is sticky, so the purse stays in view as a page scrolls.
+    // The purse, in the banner: the sheet covers the top bar, so gold and
+    // experience were out of sight exactly where they are spent (the
+    // merchant, the forge, bought points, the Loremaster). It was under the
+    // menu first; with nine pages in town that pushed the menu's foot off
+    // the sheet, and it had to scroll (Tom, 2026-12-22).
     const purse = `<div class="purse"><div style="color:#ffd84a" title="${life.name}'s gold">${s.hero.gold} gold</div>
       <div style="color:#9ad0ff" title="Banked experience: the line's, spent on attributes, heirloom places and the Loremaster's teaching">${bank.xp} exp</div>
       ${rescued('smith') || ingots ? `<div style="color:#d0d4dc" title="Ingots: the line's, kept by the smith for reforging">${ingots} ${ingots === 1 ? 'ingot' : 'ingots'}</div>` : ''}</div>`;
@@ -1819,8 +1871,8 @@
            return `<div class="row attrs"><span><b>${U.name}</b> ${lv} of ${B.lineUps.prices.length} <span class="muted small">· ${upSays(k)}</span></span>${p === null ? '<span class="muted small">learned</span>' : `<button data-do="buyUp" data-v="${k}" ${bank.xp >= p ? '' : 'disabled'}>${p} experience</button>`}</div>`; }).join('')}` : ''}
          <h3 style="margin-top:14px">Defence</h3><div class="small">${armourText(R.kit(s.hero))}</div>
          <h3 style="margin-top:14px">Totals <span class="muted small">· attributes and gear together</span></h3><div class="attrs totals">${totalsHtml()}</div>`;
-    return `<div class="sheethead"><div>${head}${line.length ? `<div class="muted small">The line: ${lastFew}${line.length > 3 ? ` and ${line.length - 3} more` : ''}</div>` : ''}</div><div class="outs">${ret}${out}</div></div>
-      <div class="sheetbody"><nav class="menu">${menu}${purse}${saveBox}</nav><div class="page">${body}</div></div>`;
+    return `<div class="sheethead"><div>${head}${line.length ? `<div class="muted small">The line: ${lastFew}${line.length > 3 ? ` and ${line.length - 3} more` : ''}</div>` : ''}</div><div class="outs">${purse}${ret}${out}</div></div>
+      <div class="sheetbody"><nav class="menu">${menu}${saveBox}</nav><div class="page">${body}</div></div>`;
   }
 
   // The forge page: reforge anything rare or epic, worn, carried or in the
@@ -1931,6 +1983,8 @@
     } catch (e) { console.warn('saved run not loaded:', e); }
     newRun();
   })();
+  // An older save knows the monsters of the dungeons it has conquered.
+  if (!beasts) beasts = Object.fromEntries(B.dungeons.order.filter(cleared).flatMap((d) => Object.keys(GUIDE.roster(d))).map((k) => [k, { n: 0, old: 1 }]));
   if (!cards) cards = Object.fromEntries(GUIDE.open(deeds()).filter((x) => x.card).map((x) => [x.k, 1]));
   // The page updates by itself, so say when it has. Until the notes are
   // looked at, but never twice in the log a reload brings back.
@@ -1941,7 +1995,8 @@
   if (broken) say([{ t: 'bad', msg: `Your save did not load (${broken.message}). Saving is OFF so it is not overwritten: nothing you do now is kept. Report this before playing on.` }]);
   addEventListener('pagehide', () => save());
   draw();
+  fitPage();
   window.__sw = { get s() { return s; }, get known() { return known; }, get schools() { return schools; }, get cur() { return cur; },
     get camp() { return camp; }, get bars() { return bars; }, get chest() { return chest; }, get quests() { return quests; }, get pack() { return pack; },
-    get page() { return page; }, get bank() { return bank; }, get ingots() { return ingots; }, toTown, castable, buyBook, setSchool, goDown, retire, mastery, R, act, newRun, draw, panels };
+    get page() { return page; }, get bank() { return bank; }, get ingots() { return ingots; }, get beasts() { return beasts; }, toTown, castable, buyBook, setSchool, goDown, retire, mastery, R, act, newRun, draw, panels };
 })();

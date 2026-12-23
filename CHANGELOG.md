@@ -1,5 +1,32 @@
 # Descendant: what changed
 
+## 1.4 (22 December)
+
+**A new dungeon: the Cinder Fields**
+- The valley's burning end, depths 35 to 45, beside the Frozen Vale. The
+  Loremaster sends you, once he is home. Go to either first.
+- Fire hits set you **burning**. Fire resistance cuts the burn, and only
+  the biggest burn counts.
+- **Burning ground** hurts for as long as you stand on it. Step off.
+- Seven new monsters. Kill the flame wisps from a distance, or beside
+  something else you want dead.
+- The **Cinder King** at the bottom. He throws fire, so running won't save
+  you: use walls. He drops fire resistance or fire Pierce every time.
+
+**A bestiary**
+- In the Guide: a page for every monster your line has met. Kill a kind
+  five times (a boss, once) and its page tells you its health, its hit,
+  what it does and how to fight it.
+- It belongs to your line, so death doesn't touch it. A line from before
+  this version starts with every dungeon it has conquered filled in.
+
+**Bigger on bigger screens**
+- The map, the text and every button now grow to fill your window. The old
+  size is the smallest it gets. You see the same number of tiles at any
+  size, and the log takes any width left over.
+- Your gold, experience and ingots moved to the top of the character
+  sheet, and the menu on its left no longer moves or gets cut off.
+
 ## 1.3 (22 December)
 
 **A guide**

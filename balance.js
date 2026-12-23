@@ -4,7 +4,7 @@
   const BAL = {
     // The version players quote in a report: the CHANGELOG's heading for it.
     // Shown on the sheet's menu and written into exported saves.
-    version: '1.3',
+    version: '1.4',
 
     // A dungeon level: rooms joined by corridors, on a grid this size. It is
     // also the size of the view: a dungeon with a bigger `level` of its own
@@ -112,7 +112,7 @@
     //   weights: [up to depth, kinds by weight], the last repeating below.
     //   blurb, done: the Dungeons page's copy, before and after conquest.
     dungeons: {
-      order: ['trial', 'abyss', 'warrens', 'vale'],
+      order: ['trial', 'abyss', 'warrens', 'vale', 'cinder'],
       trial: {
         name: 'Trial of Beginners', theme: 'mixed', top: 1, bottom: 5, merchant: [3], waypoints: [], end: 'captive', itemsPerFloor: 1, elites: false,
         blurb: 'Where new adventurers learn what their spells are for. They say a merchant went down to trade and never came back up.',
@@ -215,6 +215,27 @@
           [45, { frostJackal: 2, frostWisp: 1.5, snowLurker: 2, frostShaman: 1.5, glacierMammoth: 1.2, iceGolem: 0.8, frostWhelp: 0.5 }],
         ],
         boss: { k: 'rimeQueen', escort: 'frostWisp', n: [3, 4] }, bossDrop: 'cold',
+      },
+      // The Valley's fire area (2026-12-22), beside the Vale: the same
+      // depths, floors, density and door. Name a working one. Every monster
+      // is fire but the obsidian brute, so fire keeps one full-strength
+      // target and armour stays worth wearing. Its question is where you
+      // stand: burning ground, wisps you want to kill at a distance, and a
+      // boss who throws. Escort: flame wisps, whose bursts hurt him too.
+      cinder: {
+        name: 'Cinder Fields', theme: 'fire', top: 35, bottom: 45, after: 'warrens', giver: 'loremaster', merchant: [], waypoints: [40], itemsPerFloor: 3,
+        blurb: 'The valley\'s other end, where the ground never stopped burning. What walks on it leaves it alight.',
+        quest: 'The Loremaster: "The valley\'s far end burns, and something there calls itself a king. You cannot run from him as you ran from the others. Take something for the fire."',
+        done: 'The Cinder King is out. The fields still smoke, but nothing feeds them now.',
+        level: { w: 88, h: 56, rooms: [16, 22], roomW: [6, 14], roomH: [4, 9], monsters: 2.5 },
+        // Hounds, imps, wisps, crawlers and beetles from the door; brutes
+        // from 38, the fire whelp from 42.
+        weights: [
+          [37, { cinderHound: 2.5, fireImp: 1.5, flameWisp: 1.5, magmaCrawler: 1.5, slagBeetle: 0.7 }],
+          [41, { cinderHound: 2.2, fireImp: 1.5, flameWisp: 1.5, magmaCrawler: 1.5, slagBeetle: 1, obsidianBrute: 0.6 }],
+          [45, { cinderHound: 2, fireImp: 1.5, flameWisp: 1.5, magmaCrawler: 1.5, slagBeetle: 1, obsidianBrute: 0.8, fireWhelp: 0.5 }],
+        ],
+        boss: { k: 'cinderKing', escort: 'flameWisp', n: [3, 4] }, bossDrop: 'fire',
       },
     },
 
@@ -1300,7 +1321,17 @@
     // monsters' damage: on the reference hero a hit lands 75% with no
     // resistance (was 50%), 62.5% with 25% (was 37.5%), 37.5% capped
     // (was 12.5%). The Vale is harder for everyone, most for the resistant.
-    elements: { own: 0.5, split: 0.5, types: ['fire', 'cold', 'storm'] },
+    // sear (2026-12-22): a hit from a monster that `sears` burns you for
+    // `share` of the hit again over `turns` turns, cut by fire resistance
+    // alone. Only the biggest burn counts: were they to stack, every hit in
+    // the Cinder Fields would simply be 30% harder, a pack's most of all.
+    // Kept to one, a pack is about what it was and the big hits are the
+    // ones to avoid. A hit dodged or wholly soaked by ice burns nothing.
+    elements: { own: 0.5, split: 0.5, types: ['fire', 'cold', 'storm'], sear: { share: 0.3, turns: 3 } },
+    // The bestiary (2026-12-22): kills of a kind before its page is whole.
+    // Few, and nothing is paid for them: it is there to be read, and a
+    // reward for filling it in would make it a grind.
+    bestiary: { full: 5, boss: 1 },
     monsters: {
       // Rats are fast and cannot be outrun; two bolts each. Speed 3 (was 2,
       // Tom 2026-12-13): fast enough that slowing it is worth a turn.
@@ -1414,6 +1445,52 @@
       // within `aura.radius` (she must see you): half speed, so the fight
       // is held at range, which cold does with Ice Blocks (Tom).
       rimeQueen: { name: 'Rime Queen', ch: 'Q', color: '#e0f8ff', hp: 938, dmg: 33, speed: 0.75, detect: 6, ai: 'melee', xp: 280, gold: 158, family: 'elemental', living: false, heavy: true, boss: true, armour: 0.2, element: 'cold', aura: { radius: 3, chill: 2 } },
+      // ---- the Cinder Fields (2026-12-22): the Vale's sizes, all fire but
+      // the obsidian brute. `sears`: its hits burn you (elements.sear). ----
+      cinderHound: { name: 'Cinder hound', ch: 'j', color: '#ff9a50', hp: 49, dmg: 5, speed: 2, detect: 6, ai: 'melee', xp: 11, gold: 5, family: 'hound', living: true, pack: [3, 4], element: 'fire', sears: true },
+      // The fire imp shoots, then backs away if you are within `skirmish`
+      // tiles, then shoots again: chased at its own speed it keeps half its
+      // shots. Cover, a slow, or a faster way across is the answer.
+      fireImp: { name: 'Fire imp', ch: 'i', color: '#ff7048', hp: 46, dmg: 5, speed: 1, detect: 7, ai: 'ranged', range: 7, skirmish: 4, xp: 14, gold: 11, family: 'demon', living: true, element: 'fire', sears: true },
+      // The slag beetle: heavy and 35% armoured, fire besides. Shadow, or
+      // cold and storm.
+      slagBeetle: { name: 'Slag beetle', ch: 'b', color: '#d07848', hp: 130, dmg: 11, speed: 0.75, detect: 4, ai: 'melee', xp: 38, gold: 22, family: 'beetle', living: true, heavy: true, drop: 0.3, armour: 0.35, element: 'fire', sears: true },
+      // The flame wisp drifts up to you and bursts when it dies, on all
+      // within `burst.radius`: `burst.x` its hit on you, and `burst.share`
+      // of its own health on every monster (a blow, not fire: armour cuts
+      // it, or it would halve on everything here). So it is a danger beside
+      // you and a bomb beside them; one burst can set off the next.
+      flameWisp: { name: 'Flame wisp', ch: 'w', color: '#ffc060', hp: 46, dmg: 5, speed: 1, detect: 6, ai: 'melee', xp: 14, gold: 11, family: 'elemental', living: false, element: 'fire', sears: true, burst: { radius: 1, x: 2, share: 0.5 } },
+      // The magma crawler leaves each tile it steps off burning for
+      // `trail.turns` turns, `trail.x` of its hit a turn to you. Beside you
+      // it bites, then crawls to another tile at your side, so standing and
+      // trading with it closes the ring.
+      magmaCrawler: { name: 'Magma crawler', ch: 'm', color: '#ff5a30', hp: 80, dmg: 7, speed: 1.5, detect: 5, ai: 'melee', xp: 25, gold: 16, family: 'beast', living: true, armour: 0.15, element: 'fire', sears: true, trail: { turns: 6, x: 0.5 } },
+      // The obsidian brute: no element at all. Its hit is all physical, so
+      // fire resistance does nothing and armour everything.
+      obsidianBrute: { name: 'Obsidian brute', ch: 'B', color: '#b4a8d4', hp: 289, dmg: 16, speed: 0.5, detect: 4, ai: 'melee', xp: 88, gold: 47, family: 'giant', living: false, heavy: true, drop: 0.5, armour: 0.3 },
+      // The fire whelp: the frost whelp's twin (half of its own element, a
+      // quarter of the others, 30% armour), its bite and breath burning.
+      fireWhelp: { name: 'Fire whelp', ch: 'd', color: '#ff8860', hp: 240, dmg: 12, speed: 1, detect: 6, ai: 'melee', xp: 80, gold: 60, family: 'dragon', living: true, drop: 0.6, armour: 0.3, element: 'fire', res: { cold: 0.25, storm: 0.25 }, sears: true, breath: { every: 3, range: 4, x: 1.5 } },
+      // The Cinder King: the boss you cannot outrun. The Queen's health and
+      // armour; he throws fire at `throws` tiles for the same hit as his
+      // fists, and every `ablaze.every` attacks sets the ground within
+      // `ablaze.radius` of you burning instead (`x` of his hit a turn, fire
+      // resistance alone against it), so standing still costs too. Out of
+      // his sight he comes looking: cover, not distance. The range is 10,
+      // past every spell but a mastered Lightning, and the ground is
+      // counted in his attacks, not his steps: at 7, with steps counting,
+      // the two tiles off the fire put you out of reach, he walked, and
+      // came up with the ground ready again. He hardly threw, and lived-in
+      // turns tripled (scratch simulation, 2026-12-22): he was outrun.
+      // `glows`: seen in the dark wherever a clear line runs, as fire is;
+      // 10 tiles is far past your light, and "Something" throwing is unfair.
+      // The hit is 120 on 45 where the Queen's is 149, because his always
+      // lands. Tuned at 50% fire resistance, not 0: all-element gear is
+      // easy to collect (Tom, 2026-12-22; two Warrens clears give about 55%
+      // to a player who values it with Int and Con). A weaker fist (75) was
+      // drafted, so closing in would pay; it made him harmless to Shadow.
+      cinderKing: { name: 'Cinder King', ch: 'K', color: '#ff6030', hp: 938, dmg: 26.5, speed: 0.75, detect: 6, ai: 'melee', xp: 280, gold: 158, family: 'elemental', living: false, heavy: true, boss: true, armour: 0.2, element: 'fire', sears: true, glows: true, throws: 10, ablaze: { every: 4, radius: 1, turns: 5, x: 0.2 } },
       magister: { name: 'Hollow Magister', ch: 'Ω', color: '#c890ff', hp: 560, dmg: 28, speed: 0.75, detect: 6, ai: 'melee', xp: 80, gold: 60, family: 'undead', living: false, heavy: true, boss: true, armour: 0.3 },
     },
   };

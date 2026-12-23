@@ -5,11 +5,18 @@
 <title>Descendant</title>
 <style>
   body { margin: 0; background: #111318; color: #d8dae0; font: 14px/1.4 system-ui, sans-serif; }
+  /* --zoom: how much bigger than its own size the page is drawn, 1 or more
+     (game.js fitPage). Sizes here are the smallest the page gets. */
+  #wrap, #itemCard { zoom: var(--zoom, 1); }
   #wrap { display: flex; gap: 14px; padding: 14px; align-items: stretch; }
-  #left { display: flex; flex-direction: column; gap: 8px; }
+  /* Centred on a very wide screen by auto margins, not justify-content:
+     that pushes the left edge out of reach in a window too narrow. */
+  #left { display: flex; flex-direction: column; gap: 8px; margin-left: auto; }
   #stage { position: relative; }
-  canvas { display: block; background: #000; image-rendering: pixelated; cursor: crosshair; border: 1px solid #2a2d38; }
-  #log { width: 360px; background: #1a1d25; border: 1px solid #2a2d38; border-radius: 6px; padding: 10px; overflow-y: auto; height: calc(100vh - 50px); max-height: 760px; box-sizing: border-box; }
+  canvas { display: block; background: #000; cursor: crosshair; border: 1px solid #2a2d38; }
+  /* Takes the width the map leaves, up to a readable line. vh is the
+     window's, and zoomed with the rest, so it is divided back. */
+  #log { flex: 1 1 360px; max-width: 620px; margin-right: auto; background: #1a1d25; border: 1px solid #2a2d38; border-radius: 6px; padding: 10px; overflow-y: auto; height: calc(100vh / var(--zoom, 1) - 50px); max-height: 760px; box-sizing: border-box; }
   #log div { margin: 1px 0; }
   .muted { color: #7c8294; } .small { font-size: 12px; }
   .t-good { color: #8fd18f; } .t-bad { color: #e88a7a; } .t-warn { color: #e8c46a; } .t-tip { color: #7cc8e0; } .t-hit { color: #b6c4ff; }
@@ -85,18 +92,23 @@
   .panel { position: absolute; background: #171a22; border: 1px solid #3c4458; border-radius: 8px; padding: 14px 16px; z-index: 5; box-shadow: 0 8px 30px rgba(0,0,0,.6); overflow-y: auto; }
   #sheet { top: 10px; left: 10px; right: 10px; bottom: 10px; }
   #sheet { padding-top: 0; }
-  #sheet .sheethead { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+  /* The name and the buttons share the first row; the lines under them get
+     the whole width. Beside the buttons they wrapped to five in town, and a
+     tall banner pushes the menu's foot off the sheet. */
+  #sheet .sheethead { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 16px;
     background: #171a22; padding: 14px 0 10px; border-bottom: 1px solid #2a2d38; }
-  #sheet .sheethead .outs { flex: none; display: flex; gap: 28px; align-items: center; }
+  #sheet .sheethead > div:first-child { display: contents; }
+  #sheet .sheethead > div:first-child > :not(h2) { grid-column: 1 / -1; }
+  #sheet .sheethead .outs { grid-area: 1 / 2; display: flex; gap: 28px; align-items: center; }
   #sheet .go { background: #3a5a32; border-color: #5a8a4a; padding: 6px 18px; font-size: 15px; }
   #sheet .warn, #modal .warn { background: #5a3a2a; border-color: #8a5a3a; }
   /* The menu pass: a left menu, one page at a time. */
   #sheet .sheetbody { display: flex; gap: 18px; margin-top: 12px; align-items: flex-start; }
-  #sheet .menu { position: sticky; top: 92px; flex: none; width: 130px; display: flex; flex-direction: column; gap: 4px; }
+  #sheet .menu { position: sticky; top: calc(var(--head, 80px) + 12px); flex: none; width: 130px; display: flex; flex-direction: column; gap: 4px; }
   #sheet .menu button { text-align: left; padding: 7px 10px; font-size: 15px; background: #1a1d25; }
   #sheet .menu button.on { background: #2c3550; border-color: #6c7cff; }
   #sheet .menu .k { display: inline-block; width: 16px; font-size: 11px; color: #7c8294; }
-  #sheet .menu .purse { margin-top: 10px; padding: 7px 10px; border-top: 1px solid #2a2e3a; font-size: 14px; line-height: 1.6; font-weight: 600; }
+  #sheet .purse { display: flex; gap: 16px; font-size: 15px; font-weight: 600; white-space: nowrap; }
   #sheet .page { flex: 1; min-width: 0; }
   #sheet .attrs { max-width: 560px; }
   /* Two columns of a fixed half each. A bare 1fr is minmax(auto, 1fr):
@@ -119,6 +131,16 @@
   .guide ul { margin: 6px 0; padding-left: 20px; } .guide li { margin: 5px 0; }
   .guide table { border-collapse: collapse; } .guide td { padding: 3px 14px 3px 0; vertical-align: top; }
   .guide td:first-child { white-space: nowrap; }
+  /* The bestiary: the kinds on the left, one's page on the right */
+  .beasts { display: grid; grid-template-columns: minmax(230px, 330px) minmax(0, 1fr); gap: 22px; align-items: start; }
+  .beasts h3 { margin: 12px 0 5px; }
+  /* The list is long: the page stays in sight, under the sheet's head. */
+  .beasts > div:last-child { position: sticky; top: calc(var(--head, 80px) + 12px); }
+  .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .kinds button { text-align: left; padding: 4px 6px; font-size: 12px; }
+  .glyph { display: inline-block; width: 1.1em; text-align: center; font: bold 14px monospace; }
+  .card.beast { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
+  .card.beast .big .glyph { font-size: 34px; }
   .guide .first { margin: 10px 0 4px; padding: 7px 10px; background: #1f2a22; border-left: 3px solid #5a8a4a; border-radius: 0 4px 4px 0; }
   .quest { max-width: 640px; } .quest.done { opacity: .6; }
   #shop { top: 50px; right: 10px; width: 380px; max-height: 80%; }
@@ -168,9 +190,9 @@
   <div id="log"></div>
 </div>
 <div id="itemCard" style="display:none"></div>
-<script src="balance.js?v=49302492bb"></script>
-<script src="rules.js?v=861db32c21"></script>
-<script src="guide.js?v=31ac676c6c"></script>
-<script src="game.js?v=aa0e442193"></script>
+<script src="balance.js?v=c1b365db23"></script>
+<script src="rules.js?v=eaf4f550a1"></script>
+<script src="guide.js?v=8524945cd3"></script>
+<script src="game.js?v=ffba286947"></script>
 </body>
 </html>

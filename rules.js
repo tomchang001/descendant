@@ -897,7 +897,7 @@
         const E = B.elites, pool = s.mons.filter((m) => !MT(m).boss && !m.escort), traits = Object.keys(E.traits);
         for (let ne = Math.floor(E.perLevel * L.monsters + r()); ne > 0 && pool.length; ne--) {
           const m = pool.splice(ri(r, 0, pool.length - 1), 1)[0], T = MT(m);
-          const ok = traits.filter((x) => !(x === 'frost' && T.aura) && !(x === 'unseen' && T.lurks));
+          const ok = traits.filter((x) => !(x === 'frost' && (T.aura || T.element === 'fire')) && !(x === 'unseen' && T.lurks));
           m.elite = ok[ri(r, 0, ok.length - 1)];
           if (m.elite === 'soul') m.drain = Math.round(E.traits.soul.drain * scale(depth));
           m.hp = m.max = Math.round(m.hp * E.hp); m.dmg = Math.round(m.dmg * E.dmg);
@@ -947,7 +947,8 @@
   // anything. Being beside you finds it for good (the one side effect
   // here, so every caller agrees). Sense Monsters shows a lurker anyway
   // (sensed() goes by distance alone): that is its counter.
-  const seesMon = (s, m) => sees(s, m.x, m.y) && (!MT(m).lurks || m.found || (cheb(m, s.hero) <= 1 && (m.found = true)));
+  // One that glows (the Cinder King) needs only a clear line, no light.
+  const seesMon = (s, m) => (sees(s, m.x, m.y) || (!!MT(m).glows && los(s, s.hero.x, s.hero.y, m.x, m.y))) && (!MT(m).lurks || m.found || (cheb(m, s.hero) <= 1 && (m.found = true)));
 
   // ---- combat ----
   // Waking: the monster, and every sleeper within shout range of it.
@@ -985,12 +986,16 @@
 
   // school: the school of the spell that struck, for an epic's drain.
   function hurt(s, m, dmg, ev, src, note, school) {
+    // Already dead: a wisp's burst (blowUp) can kill a monster an area
+    // spell has listed and not yet reached.
+    if (m.hp <= 0) return;
     // A frost shaman's ward (2026-12-19) soaks what lands, from any school.
     if (m.ward > 0 && dmg > 0) { const w = Math.min(m.ward, dmg); m.ward -= w; dmg -= w; note = [note, m.ward > 0 ? `ice took ${w}, ${m.ward} left` : `ice took ${w} and shattered`].filter(Boolean).join('; '); }
     m.hp -= dmg; m.found = true; wake(s, m, ev, false);
     ev.push({ t: 'hit', msg: `${src} hits the ${MT(m).name} for ${dmg}${note ? ` (${note})` : ''}.` });
     if (m.hp <= 0) {
       s.mons.splice(s.mons.indexOf(m), 1);
+      if (MT(m).burst) blowUp(s, m, ev);
       // A splitting elite: its kind, ordinary, at half an ordinary one's
       // health, on free tiles beside where it fell, awake.
       const sp = MT(m).split;
@@ -1002,7 +1007,7 @@
         o.awake = true; o.fresh = true; o.found = true; s.mons.push(o); made++;
       }
       if (sp) ev.push({ t: 'warn', msg: `The ${MT(m).name} splits apart as it dies!` });
-      s.run.xp += m.xp; s.run.kills++; s.hero.gold = (s.hero.gold || 0) + m.gold;
+      s.run.xp += m.xp; s.run.kills++; (s.run.slain = s.run.slain || {})[m.k] = (s.run.slain[m.k] || 0) + 1; s.hero.gold = (s.hero.gold || 0) + m.gold;
       const H = s.hero, drain = school && kit(H)[school + 'Drain'], max = heroD(H).mp;
       const back = drain ? +Math.min(max - H.mp, drain * max).toFixed(1) : 0;
       if (back > 0) H.mp = +(H.mp + back).toFixed(1);
@@ -1014,6 +1019,51 @@
       }
       drops(s, m, ev);
     }
+  }
+
+  // ---- fire on you (the Cinder Fields, 2026-12-22) ----
+  // A flame wisp's death: a blow on every monster beside it, a hit on you.
+  function blowUp(s, m, ev) {
+    const X = MT(m).burst, H = s.hero;
+    // Said and drawn even in the dark: its death is, and a blast is light.
+    ev.push({ t: 'splash', at: [m.x, m.y], r: X.radius, color: MT(m).color }, { t: 'warn', msg: `The ${MT(m).name.toLowerCase()} bursts!` });
+    for (const o of s.mons.filter((q) => cheb(q, m) <= X.radius)) {
+      const rs = resist(o, Math.max(1, m.max * X.share), 'staff');
+      hurt(s, o, rs.dmg, ev, 'The burst', rs.note);
+    }
+    if (H.hp > 0 && cheb(H, m) <= X.radius) hitHero(s, m, Math.round(m.dmg * X.x), 'bursts over', ev);
+  }
+  const fireRes = (H) => kit(H)[RES.fire] || 0;
+  // One burn at a time, the biggest (balance.js elements.sear). It lives on
+  // the hero, not among the buffs: those count your moves, this whole turns.
+  function setAlight(s, m, dmg, ev) {
+    const H = s.hero, S = B.elements.sear, per = Math.round(dmg * S.share * (1 - fireRes(H)) / S.turns), had = H.burn;
+    if (per < 1 || (had && had.per > per)) return;
+    H.burn = { per, left: S.turns, clock: had ? had.clock : 0, by: m.k };
+    if (!had) ev.push({ t: 'bad', msg: `You are burning: ${per} a turn for ${S.turns} turns.` });
+  }
+  const fireAt = (s, x, y) => (s.fire || []).find((f) => f.x === x && f.y === y);
+  // Sets a tile burning: `dmg` a turn to you while you stand on it.
+  function lay(s, x, y, turns, dmg, by) {
+    if (wall(s, x, y)) return;
+    const f = fireAt(s, x, y);
+    if (f) { f.left = Math.max(f.left, turns); if (dmg > f.dmg) { f.dmg = dmg; f.by = by; } } else (s.fire = s.fire || []).push({ x, y, left: turns, dmg, by });
+  }
+  // Your burn and the ground under you, before the monsters move: ground
+  // set alight in their turn gives you one move to leave it.
+  function heroFire(s, ev, t) {
+    const H = s.hero, b = H.burn, f = fireAt(s, H.x, H.y);
+    if (f && H.hp > 0) {
+      const took = Math.max(1, Math.round(f.dmg * (1 - fireRes(H)) * t));
+      H.hp -= took; s.lastHit = f.by;
+      ev.push({ t: 'bad', msg: `The burning ground sears you for ${took}.` });
+    }
+    if (b && H.hp > 0) {
+      b.clock += t;
+      while (b.clock >= 1 - 1e-9 && b.left > 0) { b.clock -= 1; b.left--; H.hp -= b.per; s.lastHit = b.by; ev.push({ t: 'bad', msg: `You burn for ${b.per}.` }); }
+      if (b.left <= 0) delete H.burn;
+    }
+    if (s.fire) { for (const q of s.fire) q.left -= t; s.fire = s.fire.filter((q) => q.left > 1e-9); if (!s.fire.length) delete s.fire; }
   }
 
   // Can the hero cast at (x, y) right now? null if so, else why not. Tiles
@@ -1734,7 +1784,8 @@
     // on top out of one (balance.js hero.mpRest).
     // Rounded: ten turns of 1.6 summed to 15.999, which reads "15 / 16".
     H.mp = Math.min(D.mp, +(H.mp + (D.mpRegen + (inFight(s) ? 0 : B.hero.mpRest * D.mp)) * t).toFixed(2));
-    H.hp = Math.min(D.hp, H.hp + D.hpRegen * t);
+    // Not from the dead: a wisp's burst can fell you in your own action.
+    if (H.hp > 0) H.hp = Math.min(D.hp, H.hp + D.hpRegen * t);
     // Utility spells last a number of your actions (paces), not turns.
     for (const [b, v] of Object.entries(H.buffs || {})) {
       if (--v.left > 0) continue;
@@ -1742,6 +1793,7 @@
       ev.push({ t: 'muted', msg: { ice2: 'Your ice armor 2 thaws: its armour and aura are gone.', tailwind: 'The tailwind dies down.', sense: 'Your sense of the monsters fades.', light: 'The ember light goes out.', ice: 'Your ice armor melts away.', chill: 'The chill leaves you.', stalk: 'You stop stalking.', aura: 'Your mana aura fades: your whole pool is yours again.', heart: 'Your fire heart cools.' }[b] });
     }
     s.turn++; s.run.turns++;
+    heroFire(s, ev, t);
     cloudTurn(s, ev, t);
     monsters(s, ev, t);
     frostAura(s, ev);
@@ -1852,83 +1904,96 @@
       const v = d[ny * s.w + nx];
       if (better(v, bv)) { best = [nx, ny]; bv = v; }
     }
-    if (best) { m.x = best[0]; m.y = best[1]; }
+    if (best) crawl(s, m, best[0], best[1]);
     return !!best;
+  }
+  // A monster's own step: a magma crawler's leaves the tile behind burning.
+  function crawl(s, m, x, y) {
+    const tr = MT(m).trail;
+    if (tr) lay(s, m.x, m.y, tr.turns, m.dmg * tr.x, m.k);
+    m.x = x; m.y = y;
+  }
+
+  // A monster's hit on you, from its turn or its burst: dodge, armour and
+  // resistance, ice, and what it leaves on you. True if it landed.
+  function hitHero(s, m, dmg, how, ev) {
+    const T = MT(m), H = s.hero, near = cheb(m, H) === 1;
+    const name = seesMon(s, m) ? `The ${T.name}` : 'Something', shot = how === 'shoots' || how === 'hurls fire at';
+    // Dexterity: a chance to dodge any attack, melee or arrow.
+    // Tailwind (storm II): a share of what is shot goes astray.
+    if (shot && H.buffs && H.buffs.tailwind && s.rand() < H.buffs.tailwind.astray) { ev.push({ t: 'good', msg: `The wind turns ${name.toLowerCase()}'s shot aside.` }); return false; }
+    // Plate loses the dodge (noDodge).
+    if (!kit(H).noDodge && s.rand() < dodgeOf(H)) {
+      ev.push({ t: 'good', msg: how === 'bursts over' ? 'You throw yourself clear of the burst.' : `You dodge: ${name.toLowerCase()} ${shot ? 'shoots' : 'swings'} and misses.` });
+      // Answering Blade (shadow II): a dodged blow from beside you is
+      // struck back, armour ignored. Arrows are not answered.
+      const ab = H.buffs && H.buffs.counter;
+      if (ab && !shot && near && m.hp > 0) {
+        const x = ab.power * (1 + (s.rand() * 2 - 1) * ab.spread);
+        const rs = resist(m, Math.max(1, heroD(H).melee * x), 'staff', 1);
+        hurt(s, m, rs.dmg, ev, 'Your answering blade', rs.note, 'assassination');
+        addHit(s, 'counter', ev);
+        for (const u of learners(s, 'counter')) addHit(s, u, ev);
+      }
+      return false;
+    }
+    // An elemental monster's hit (2026-12-20): B.elements.split of it is
+    // its element, cut by your matching resistance (resFire, resCold,
+    // resStorm) and nothing else; the rest is physical, cut by armour.
+    // A plain monster's hit is all physical, as ever. (Was resistance,
+    // then armour, on the whole hit: see balance.js elements.split.)
+    const el = T.element ? Math.round(dmg * B.elements.split) : 0;
+    const res = T.element ? kit(H)[RES[T.element]] || 0 : 0;
+    const elTook = Math.round(el * (1 - res)), resTook = el - elTook;
+    let took = (dmg - el > 0 ? afterArmour(H, dmg - el, s.depth) : 0) + elTook;
+    took = Math.max(B.armour.minHit, took);
+    const armTook = Math.max(0, dmg - resTook - took);
+    // Ice Armor soaks what armour lets through, then breaks.
+    const ice = H.buffs && H.buffs.ice;
+    let soaked = 0;
+    if (ice) {
+      soaked = Math.min(ice.absorb, took); ice.absorb -= soaked; took -= soaked;
+      if (ice.absorb <= 0) delete H.buffs.ice;
+    }
+    H.hp -= took;
+    // The last thing to hurt you (test 13): if it kills you, its kind
+    // guards your pack for the heir.
+    if (took > 0) s.lastHit = m.k;
+    // What took what: armour, and your resistance when it took any.
+    const cut = [armTook > 0 && `armour took ${armTook}`, resTook > 0 && `${T.element} resistance took ${resTook}`].filter(Boolean).join(', ');
+    ev.push({ t: 'bad', msg: `${name} ${how} you for ${took}${cut ? ` (${cut})` : ''}${soaked ? ` (ice took ${soaked}${H.buffs.ice ? `, ${H.buffs.ice.absorb} left` : ' and shattered'})` : ''}.` });
+    // A wraith's touch (test 14) drains mana with every hit that lands,
+    // armour or no: ice and armour keep the body, not the mind.
+    if (T.drain && H.mp > 0) {
+      const lost = Math.min(H.mp, T.drain);
+      H.mp -= lost;
+      ev.push({ t: 'bad', msg: `Its touch drains ${Math.round(lost)} mana.` });
+    }
+    // Ice Armor bites back: a melee hit the shell soaked chills the
+    // attacker, starting now. Its banked actions this turn are halved
+    // too (once: an already chilled one was slowed when it banked them),
+    // or a rat's second and third bites would land at full speed.
+    if (soaked > 0 && !shot && m.hp > 0 && resist(m, 1, 'cold').effect) {
+      const fresh = !(m.chill > 0);
+      if (fresh) m.energy *= B.spells.frost.slowX;
+      m.chill = Math.max(m.chill || 0, B.spells.ice.chill);
+      if (fresh) ev.push({ t: 'hit', msg: `The ice bites back: ${name.toLowerCase()} is chilled.` });
+    }
+    // A frost bite chills you: half speed for `chills` of your moves,
+    // refreshed by each bite, never stacked. Only a bite that drew blood.
+    if (T.chills && took > 0) {
+      const bf = H.buffs = H.buffs || {}, had = bf.chill;
+      bf.chill = { left: Math.max((had && had.left) || 0, T.chills) };
+      if (!had) ev.push({ t: 'bad', msg: `You are chilled: half speed for ${T.chills} moves.` });
+    }
+    if (T.sears && took > 0) setAlight(s, m, dmg, ev);
+    return true;
   }
 
   function monTurn(s, m, d, ev) {
     const T = MT(m), H = s.hero, near = cheb(m, H) === 1;
     const name = seesMon(s, m) ? `The ${T.name}` : 'Something';
-    // Dexterity: a chance to dodge any attack, melee or arrow.
-    const hit = (dmg, how) => {
-      // Tailwind (storm II): a share of what is shot goes astray.
-      if (how === 'shoots' && H.buffs && H.buffs.tailwind && s.rand() < H.buffs.tailwind.astray) { ev.push({ t: 'good', msg: `The wind turns ${name.toLowerCase()}'s shot aside.` }); return false; }
-      // Plate loses the dodge (noDodge).
-      if (!kit(H).noDodge && s.rand() < dodgeOf(H)) {
-        ev.push({ t: 'good', msg: `You dodge: ${name.toLowerCase()} ${how === 'shoots' ? 'shoots' : 'swings'} and misses.` });
-        // Answering Blade (shadow II): a dodged blow from beside you is
-        // struck back, armour ignored. Arrows are not answered.
-        const ab = H.buffs && H.buffs.counter;
-        if (ab && how !== 'shoots' && near && m.hp > 0) {
-          const x = ab.power * (1 + (s.rand() * 2 - 1) * ab.spread);
-          const rs = resist(m, Math.max(1, heroD(H).melee * x), 'staff', 1);
-          hurt(s, m, rs.dmg, ev, 'Your answering blade', rs.note, 'assassination');
-          addHit(s, 'counter', ev);
-          for (const u of learners(s, 'counter')) addHit(s, u, ev);
-        }
-        return false;
-      }
-      // An elemental monster's hit (2026-12-20): B.elements.split of it is
-      // its element, cut by your matching resistance (resFire, resCold,
-      // resStorm) and nothing else; the rest is physical, cut by armour.
-      // A plain monster's hit is all physical, as ever. (Was resistance,
-      // then armour, on the whole hit: see balance.js elements.split.)
-      const el = T.element ? Math.round(dmg * B.elements.split) : 0;
-      const res = T.element ? kit(H)[RES[T.element]] || 0 : 0;
-      const elTook = Math.round(el * (1 - res)), resTook = el - elTook;
-      let took = (dmg - el > 0 ? afterArmour(H, dmg - el, s.depth) : 0) + elTook;
-      took = Math.max(B.armour.minHit, took);
-      const armTook = Math.max(0, dmg - resTook - took);
-      // Ice Armor soaks what armour lets through, then breaks.
-      const ice = H.buffs && H.buffs.ice;
-      let soaked = 0;
-      if (ice) {
-        soaked = Math.min(ice.absorb, took); ice.absorb -= soaked; took -= soaked;
-        if (ice.absorb <= 0) delete H.buffs.ice;
-      }
-      H.hp -= took;
-      // The last thing to hurt you (test 13): if it kills you, its kind
-      // guards your pack for the heir.
-      if (took > 0) s.lastHit = m.k;
-      // What took what: armour, and your resistance when it took any.
-      const cut = [armTook > 0 && `armour took ${armTook}`, resTook > 0 && `${T.element} resistance took ${resTook}`].filter(Boolean).join(', ');
-      ev.push({ t: 'bad', msg: `${name} ${how} you for ${took}${cut ? ` (${cut})` : ''}${soaked ? ` (ice took ${soaked}${H.buffs.ice ? `, ${H.buffs.ice.absorb} left` : ' and shattered'})` : ''}.` });
-      // A wraith's touch (test 14) drains mana with every hit that lands,
-      // armour or no: ice and armour keep the body, not the mind.
-      if (T.drain && H.mp > 0) {
-        const lost = Math.min(H.mp, T.drain);
-        H.mp -= lost;
-        ev.push({ t: 'bad', msg: `Its touch drains ${Math.round(lost)} mana.` });
-      }
-      // Ice Armor bites back: a melee hit the shell soaked chills the
-      // attacker, starting now. Its banked actions this turn are halved
-      // too (once: an already chilled one was slowed when it banked them),
-      // or a rat's second and third bites would land at full speed.
-      if (soaked > 0 && how !== 'shoots' && m.hp > 0 && resist(m, 1, 'cold').effect) {
-        const fresh = !(m.chill > 0);
-        if (fresh) m.energy *= B.spells.frost.slowX;
-        m.chill = Math.max(m.chill || 0, B.spells.ice.chill);
-        if (fresh) ev.push({ t: 'hit', msg: `The ice bites back: ${name.toLowerCase()} is chilled.` });
-      }
-      // A frost bite chills you: half speed for `chills` of your moves,
-      // refreshed by each bite, never stacked. Only a bite that drew blood.
-      if (T.chills && took > 0) {
-        const bf = H.buffs = H.buffs || {}, had = bf.chill;
-        bf.chill = { left: Math.max((had && had.left) || 0, T.chills) };
-        if (!had) ev.push({ t: 'bad', msg: `You are chilled: half speed for ${T.chills} moves.` });
-      }
-      return true;
-    };
+    const hit = (dmg, how) => hitHero(s, m, dmg, how, ev);
     // Frozen: held where it stands. It still strikes or shoots from there.
     const held = m.frozen > 0;
     // Walled out (Frozen Field): with no step nearer, it hacks at the block
@@ -1958,6 +2023,28 @@
         if (seesMon(s, m) || seesMon(s, o)) ev.push({ t: 'warn', msg: `${name} wraps the ${MT(o).name.toLowerCase()} in ice: the next ${o.ward} damage is the ice's.` });
         return;
       }
+    }
+    // The Cinder King: the ground around you alight, or fire thrown from
+    // range. Seeing you he stands and throws; out of sight, he walks.
+    if (T.throws && euclid(m, H) <= T.throws + 0.5 && los(s, m.x, m.y, H.x, H.y)) {
+      const A = T.ablaze;
+      if (A && !(m.ablazeT > 0)) {
+        m.ablazeT = A.every - 1; // counted in throws and blows, not steps
+        for (let dy = -A.radius; dy <= A.radius; dy++) for (let dx = -A.radius; dx <= A.radius; dx++) lay(s, H.x + dx, H.y + dy, A.turns, m.dmg * A.x, m.k);
+        ev.push({ t: 'splash', at: [H.x, H.y], r: A.radius, color: T.color }, { t: 'warn', msg: `${name} sets the ground around you ablaze: get off it!` });
+        return;
+      }
+      if (m.ablazeT > 0) m.ablazeT--;
+      if (!near) { ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color }); hit(m.dmg, 'hurls fire at'); return; }
+    }
+    // The magma crawler, after a bite: to another tile at your side, one not
+    // burning yet if it can.
+    if (T.trail && near && m.bit && !held) {
+      m.bit = false;
+      const to = N8.map(([dx, dy]) => [m.x + dx, m.y + dy]).filter(([x, y]) => cheb({ x, y }, H) === 1 && !wall(s, x, y) && !monAt(s, x, y) && !iceAt(s, x, y)
+        && !(s.captive && s.captive.x === x && s.captive.y === y) && !(s.merchant && s.merchant.x === x && s.merchant.y === y));
+      const cold = to.filter(([x, y]) => !fireAt(s, x, y)), pick = cold.length ? cold : to;
+      if (pick.length) { crawl(s, m, ...pick[Math.floor(s.rand() * pick.length)]); return; }
     }
     // The whelp's breath: seeing you within reach, a hit and a half.
     if (T.breath && !(m.breathT > 0) && euclid(m, H) <= T.breath.range + 0.5 && los(s, m.x, m.y, H.x, H.y)) {
@@ -1990,7 +2077,10 @@
     if (T.ai === 'ranged') {
       // Archers keep their distance: too close, they back off if they can.
       if (near) { if (held || !step(s, m, d, (v, bv) => v > bv)) hit(Math.ceil(m.dmg / 2), 'claws'); return; }
+      // The fire imp: a shot, then a step away from one who is close.
+      if (T.skirmish && m.shot && !held && euclid(m, H) <= T.skirmish + 0.5 && step(s, m, d, (v, bv) => v > bv)) { m.shot = false; return; }
       if (euclid(m, H) <= T.range + 0.5 && los(s, m.x, m.y, H.x, H.y)) {
+        m.shot = true;
         ev.push({ t: 'arrow', from: [m.x, m.y], to: [H.x, H.y] });
         hit(m.dmg, 'shoots');
         return;
@@ -1998,7 +2088,7 @@
       if (!held && !step(s, m, d, (v, bv) => v < bv)) smash();
       return;
     }
-    if (near) hit(m.dmg, 'hits');
+    if (near) { hit(m.dmg, 'hits'); if (T.trail) m.bit = true; }
     else if (!held && !step(s, m, d, (v, bv) => v < bv)) smash();
   }
 
