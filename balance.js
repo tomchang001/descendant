@@ -4,7 +4,7 @@
   const BAL = {
     // The version players quote in a report: the CHANGELOG's heading for it.
     // Shown on the sheet's menu and written into exported saves.
-    version: '1.2',
+    version: '1.3',
 
     // A dungeon level: rooms joined by corridors, on a grid this size. It is
     // also the size of the view: a dungeon with a bigger `level` of its own

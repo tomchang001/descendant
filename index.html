@@ -113,6 +113,13 @@
   #sheet .tools button.on { background: #2c3550; border-color: #6c7cff; }
   #sheet .hint { text-transform: none; letter-spacing: 0; }
   #sheet .itemcols { display: grid; grid-template-columns: 200px 1fr; gap: 18px; }
+  /* The guide's words, on its page and on a card */
+  .guide { max-width: 640px; line-height: 1.5; }
+  .guide h2 { margin-top: 4px; } .guide h3 { margin: 16px 0 4px; }
+  .guide ul { margin: 6px 0; padding-left: 20px; } .guide li { margin: 5px 0; }
+  .guide table { border-collapse: collapse; } .guide td { padding: 3px 14px 3px 0; vertical-align: top; }
+  .guide td:first-child { white-space: nowrap; }
+  .guide .first { margin: 10px 0 4px; padding: 7px 10px; background: #1f2a22; border-left: 3px solid #5a8a4a; border-radius: 0 4px 4px 0; }
   .quest { max-width: 640px; } .quest.done { opacity: .6; }
   #shop { top: 50px; right: 10px; width: 380px; max-height: 80%; }
   #modal { top: 60px; left: 50%; transform: translateX(-50%); width: 560px; max-height: 80%; z-index: 6; }
@@ -161,24 +168,9 @@
   <div id="log"></div>
 </div>
 <div id="itemCard" style="display:none"></div>
-<template id="helpText">
-  <h2>How to play</h2>
-  <div class="small" style="line-height:1.55">
-    <b>Moving.</b> <kbd>WASD</kbd> or arrows; <kbd>Q E Z C</kbd> diagonals, or the numpad. Hold <kbd>Shift</kbd> to run: you stop when hurt or blocked, at stairs, when a monster in sight moves or a new one appears, and where a side opens. Bump a monster to hit it with your staff. <kbd>Space</kbd> waits; <kbd>X</kbd> rests until healed or something comes into sight. Mana comes back fast out of a fight (full in about ten steps) but not while an awake monster can see you: then only what Wisdom and gear add. <kbd>Enter</kbd> takes stairs: <b>&gt;</b> down, <b>&lt;</b> up.<br>
-    <b>Casting.</b> <kbd>1</kbd>–<kbd>0</kbd> cast the spell in that slot at once; <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>0</kbd> the second bar. A click on a slot does the same (self spells on you, attacks at the target); right-click a slot to choose what goes in it; hover it for the spell's card and its points. The nearest monster in sight is targeted (blue square): <kbd>Tab</kbd> moves to the next. <kbd>F</kbd> recasts the last spell; a click on any tile casts it there. Spells cast on yourself go off on <kbd>F</kbd> or any click. A slot's bar fills toward the spell's next mastery point; it glows when a point is waiting.<br>
-    <b>You.</b> Health and mana under the map; effects and their moves left at the top right. Hover yourself for your numbers; click yourself or press <kbd>I</kbd> for the sheet, where new points go in any time. Your <b>@</b> turns red below a quarter of your health.<br>
-    <b>Schools.</b> You start with Bolt. The merchant (<b style="color:#7ce0a0">M</b>, the Trial's depth 3, and in town once freed; bump him) sells a book for each school; a book is learned for good. You cast from two schools at most. Monster rings: ice-blue chilled, rose crippled, orange burning, yellow kindled. Yellow circles: how close a sleeping monster lets you get.<br>
-    <b>Shadow.</b> A martial school (Assassination, once), found, not sold: the Hollow Magister's prize. Its skills hit with your weapon (Strength and the staff, not Intelligence) and cost less mana. Exploit strikes the monster beside you, harder for each weakness on it: heavy monsters and bosses, burns, chills, cripples, and being unaware (asleep, or it noticed you and has not acted yet). Hamstring strikes and cripples: half speed, and a weakness. Stalk shrinks the yellow circles and adds dodge: get beside a sleeper before its "!", and strike in the move it gives you. Its second book, from the Loremaster: Shadow Leap (a straight leap that strikes the first monster it meets, or only moves you), Answering Blade (a dodged blow is struck back) and Whetted Mind (Strength and Intelligence each count as a share of the other).<br>
-    <b>The sheet.</b> <kbd>I</kbd> opens it; a menu on the left, one page at a time: <kbd>1</kbd> Stats, <kbd>2</kbd> Spells, <kbd>3</kbd> Items, <kbd>4</kbd> Quests, then Dungeons and, in town, the Merchant (the number row picks the page while the sheet is open).<br>
-    <b>Camp, then town.</b> Before a new generation's first step (after a death or retiring), attributes, schools and spell points all move freely, and only then. A living hero in town between dives keeps their run: new points go in, nothing comes back out. Retire (top right of the Stats page, confirmed) ends the character by choice: a new generation, inheriting as after a death, and the run's gold, gear and potions are lost.<br>
-    <b>What death keeps.</b> A death leaves a pack where you fell (<b style="color:#ff9a4a">&amp;</b>): the best rare-or-better item and half the gold, guarded by the killer's kind. The heir can reclaim it; if the heir dies first, it is gone. Once the dungeon is conquered (through the portal), mark items with <b class="t-r-rare">★</b> as heirlooms: they go to the camp chest when their owner's life ends, and at camp you choose which go down. One place comes with the conquest; four more are bought with experience (Items), five in all.<br>
-    <b>Dungeons.</b> The Trial of Beginners is five levels; at its bottom a lost merchant waits (<b style="color:#7ce0a0">M</b>): reach him and he opens a portal (<b>O</b>) out. Through it are a town, the Dungeons page, and the Cave of Abyss (depths 5–15). A waystone (<b style="color:#5ce0d0">*</b>) you touch stays an entry for your whole line, and Enter on it goes to town; so do the stairs up from a dungeon's top level. The Abyss is conquered by killing what waits at its bottom. Gold lies about (<b style="color:#ffd84a">$</b>) and monsters carry it. <kbd>H</kbd> and <kbd>M</kbd> drink potions; <kbd>R</kbd> reads a scroll of mapping.<br>
-    <b>Gear.</b> Monsters drop it (<b>[</b>, coloured: white plain, <b class="t-r-magic">blue magic</b>, <b class="t-r-rare">yellow rare</b>, and one in fifty <b class="t-r-epic">purple epic</b>: four strong affixes and a gift to one school, nothing else rolls), with potions (<b>!</b>) and scrolls (<b>?</b>); walk over it to pick it up. The deeper it was found, the stronger its numbers. On the Items page (<kbd>I</kbd>, <kbd>3</kbd>): click an item in the bag to wear it, click a worn one to take it off, right-click one in the bag to drop it; hover any item to compare it with what you wear. The merchant buys from your bag. Spells ruin loot on the floor where they land: <b style="color:#ff8a4a">fire burns scrolls</b>, <b style="color:#8fa8ff">arcane shatters potions</b>.<br> The portal (<b style="color:#d08cff">O</b>) at the bottom starts a fresh dive, rested, keeping gold and gear. A death ends the character; the heir inherits 20% of each spell's hits this life (up to 35% with the Loremaster's teaching, bought with experience on the Stats page).
-  </div>
-  <div style="margin-top:12px"><button data-do="close">Close (Esc)</button> <button data-do="saveFile">Save file…</button> <button data-do="forget" class="muted" style="float:right">Forget everything</button></div>
-</template>
-<script src="balance.js?v=47ae27242a"></script>
+<script src="balance.js?v=49302492bb"></script>
 <script src="rules.js?v=861db32c21"></script>
-<script src="game.js?v=b9edf3feca"></script>
+<script src="guide.js?v=31ac676c6c"></script>
+<script src="game.js?v=aa0e442193"></script>
 </body>
 </html>

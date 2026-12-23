@@ -95,6 +95,13 @@
   // One-time tips (Tom, 2026-12-20): the tips this line has been shown,
   // by key. Kept through Forget everything: the player has still read them.
   let tips = {};
+  // The guide's cards (guide.js) this line has read, by section. Null after
+  // a load: a save from before the guide (2026-12-22), whose open sections
+  // are marked read below, once what is open can be asked.
+  let cards = {};
+  // The version whose change notes this player has seen: this one for a new
+  // player, to whom nothing is news.
+  let seen = B.version;
   // A potion group's pinned tier (right-click its slot), else null: the
   // game picks (rules.js pickPotion). Saved, as the bars are.
   let potPin = {};
@@ -105,6 +112,8 @@
     if (sv.ingots > 0) ingots = sv.ingots;
     // A save from before tips with a death or a conquest behind it is a
     // player who knows the game: it gets none of them.
+    cards = sv.cards || null;
+    seen = sv.seen || null;
     if (sv.tips) tips = sv.tips;
     else if ((sv.line && sv.line.length) || (sv.quests && sv.quests.conquer)) tips = { old: 1 };
     if (sv.potPin) potPin = Object.fromEntries(Object.entries(sv.potPin).filter(([, k]) => B.shop[k]));
@@ -151,7 +160,7 @@
   // The reload fires pagehide, which saves, and that would write this line
   // over the one just brought in.
   let replaced = false;
-  const save = () => broken || replaced ? undefined : localStorage.setItem(KEY, JSON.stringify({ mastery, stats, bank, life, line, known, schools, bars, chest, heirsBought, quests, pack, waypoints, entry, leave, ingots, potPin, tips,
+  const save = () => broken || replaced ? undefined : localStorage.setItem(KEY, JSON.stringify({ mastery, stats, bank, life, line, known, schools, bars, chest, heirsBought, quests, pack, waypoints, entry, leave, ingots, potPin, tips, cards, seen,
     run: s && !s.over && (!camp || alive()) ? { s: R.packRun(s), log: log.slice(-100), banked, cur, town: camp } : null }));
   const budget = () => B.stats.budget + bank.bought;
 
@@ -188,13 +197,19 @@
   // camp: the sheet between runs, open at load, after a death (once the
   // death has been read) and after retiring. It is the only time points
   // come back out (Tom: death allows a full respec). sheet: the same sheet
-  // mid-run, + only. modal: 'help' | 'pick' (choosing a slot's spell) |
+  // mid-run, + only. modal: 'card' (a new part of the guide, `card` says
+  // which) | 'pick' (choosing a slot's spell) |
   // 'confirm' (Retire, Forget everything: `asking` says which) | 'save'
   // (the save file; `incoming`: the file picked, read, waiting for a yes).
   // page: the sheet's page (the menu pass): stats | spells | items | quests.
   let s, log = [], hover = null, target = null, fx = [], cur = 'bolt', banked = 0, fell = null;
   let camp = true, sheet = false, modal = null, pickSlot = null, mouse = { x: 0, y: 0 }, slotHover = null, itemHover = null;
-  let incoming = null;
+  let incoming = null, card = null;
+  // The guide's page: the section open on it, and the page to go back to
+  // when it was opened by Esc or the ?, so I still opens where you were.
+  let guideAt = 'moving', backTo = null;
+  // The change notes, once fetched: a list, or false if they would not load.
+  let news = null, newsAt = null;
   let page = 'stats', asking = null, itemFilter = 'all', itemSort = 'found';
   const seed = () => (Math.random() * 2 ** 32) >>> 0;
   // The town (test 14) exists once the Trial is conquered; until then the
@@ -570,6 +585,24 @@
   function growSpell(k, a, d) {
     if (d < 0 ? canEdit() && R.shrink(mastery, k, a) : R.grow(mastery, k, a)) { save(); draw(); }
   }
+  // ---- the guide (guide.js) ----
+  const deeds = () => ({ conquer: !!quests.conquer, shadow: !!(quests.books && quests.books.includes('assassination')), smith: rescued('smith'), lore: rescued('loremaster') });
+  // A part of the game just opened: its card, once (Tom, 2026-12-22: the
+  // log said the smith was free and never that he has a forge). Asked at
+  // every draw, so it waits out whatever is in the way (another dialog, a
+  // death being read, a reload). Read when closed, not when shown.
+  function nextCard() {
+    if (modal || !cards || (s.over && !camp)) return;
+    const x = GUIDE.open(deeds()).find((x) => x.card && !cards[x.k]);
+    if (x) { card = x.k; modal = 'card'; }
+  }
+  function shutCard() { cards[card] = 1; card = null; modal = null; save(); }
+  function openGuide(k) {
+    if (page !== 'guide' && !camp) backTo = page;
+    if (k) guideAt = k;
+    page = 'guide'; if (!camp) sheet = true;
+  }
+  function shutSheet() { sheet = false; if (backTo) { page = backTo; backTo = null; } }
   // The stairs: a new level, built fresh, carrying health, mana and the run.
   function travel() {
     if (s.go === 'portal' || s.go === 'town') return toTown(s.go);
@@ -602,7 +635,7 @@
     if (s.rescued) {
       const who = s.rescued; s.rescued = null;
       quests.rescued = { ...(quests.rescued || {}), [who]: true };
-      if (who === 'smith') say([{ t: 'r-rare', msg: 'The Blacksmith is free. Your line can keep five more heirlooms (buy the places on the Items page).' }]);
+      if (who === 'smith') say([{ t: 'r-rare', msg: 'The Blacksmith is free, and sets up his forge in town.' }]);
     }
     if (s.go) travel();
     // Auto-target (Tom: left hand on Tab and F, right on the mouse).
@@ -674,6 +707,7 @@
       if ([s.stairs.up, s.stairs.down, s.portal].some((st) => st && st[0] === H.x && st[1] === H.y)) break;
       const nowSides = sides();
       if ([0, 1].some((i) => was[i] === '#' && nowSides[i] === '.')) break;
+      if (modal) break;
       was = nowSides;
     }
     draw();
@@ -716,13 +750,17 @@
     const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
     // Esc: close whatever is open, else open help.
     if (k === 'Escape') {
-      if (modal) modal = null;
+      if (modal === 'card') shutCard();
+      else if (modal) modal = null;
       else if (cur && B.spells[cur].kind === 'move' && !camp && !s.over) { cur = blinkFrom || 'bolt'; blinkFrom = null; say([{ t: 'muted', msg: 'Blink cancelled.' }]); }
-      else if (sheet) sheet = false;
+      else if (sheet) shutSheet();
       else if (s.trading && !camp) s.trading = false;
-      else if (!camp) modal = 'help';
+      else if (!camp) openGuide();
       draw(); return;
     }
+    // Enter closes a card, but not the Enter (or its repeat) that took you
+    // down the stairs onto it.
+    if (modal === 'card' && k === 'Enter' && !ev.repeat) { ev.preventDefault(); shutCard(); draw(); return; }
     // The dive check came from Enter: Enter again goes anyway.
     if (modal === 'confirm' && asking === 'dive' && k === 'Enter') { ev.preventDefault(); modal = null; asking = null; goDown(...diveTo, true); return; }
     if (modal) return;
@@ -730,9 +768,9 @@
     if (s.over === 'dead' && !camp) { ev.preventDefault(); camp = true; draw(); return; }
     // In the sheet (camp or mid-run), the number row picks the page.
     const pg = /^Digit([1-9])$/.exec(ev.code);
-    if ((camp || sheet) && pg && pages()[+pg[1] - 1]) { page = pages()[+pg[1] - 1]; draw(); return; }
+    if ((camp || sheet) && pg && pages()[+pg[1] - 1]) { page = pages()[+pg[1] - 1]; backTo = null; draw(); return; }
     if (camp) { if (k === 'Enter' || k === 'r') { ev.preventDefault(); goDown(); } return; }
-    if (k === 'i') { sheet = !sheet; draw(); return; }
+    if (k === 'i') { if (sheet) shutSheet(); else sheet = true; draw(); return; }
     if (sheet) return;
     // The number row: 1-0 the top bar, Shift with it the second. ev.code
     // tells the number row from the numpad, which keeps moving.
@@ -775,7 +813,7 @@
     if (camp || modal) return;
     if (s.over === 'dead') { camp = true; draw(); return; }
     const t = tileAt(ev);
-    if (t.x === s.hero.x && t.y === s.hero.y) { sheet = !sheet; draw(); return; }
+    if (t.x === s.hero.x && t.y === s.hero.y) { if (sheet) shutSheet(); else sheet = true; draw(); return; }
     if (sheet) return;
     const m = R.monAt(s, t.x, t.y);
     if (m && knownMon(m)) target = m;
@@ -802,7 +840,11 @@
         if (asking === 'retire') retire(); else if (asking === 'forget') forget(); else if (asking === 'dive') goDown(...diveTo, true); else draw();
         asking = null; break;
       case 'sheet': sheet = !sheet; if (v) page = v; draw(); break;
-      case 'page': page = v; draw(); break;
+      case 'page': page = v; backTo = null; draw(); break;
+      case 'news': newsAt = v; draw(); $('sheet').scrollTop = 0; break;
+      case 'guide': guideAt = v; draw(); $('sheet').scrollTop = 0; break;
+      case 'readCard': { const at = card; shutCard(); openGuide(at); draw(); break; }
+      case 'shutCard': shutCard(); draw(); break;
       case 'cancel': modal = null; asking = null; draw(); break;
       case 'heir': heirToggle(v); break;
       case 'take': takeToggle(+v); break;
@@ -810,8 +852,8 @@
       case 'filter': itemFilter = v; draw(); break;
       case 'pickup': leave = leave.includes(v) ? leave.filter((x) => x !== v) : [...leave, v]; save(); draw(); break;
       case 'sort': itemSort = v; draw(); break;
-      case 'close': modal = null; sheet = false; draw(); break;
-      case 'help': modal = modal === 'help' ? null : 'help'; draw(); break;
+      case 'close': modal = null; shutSheet(); draw(); break;
+      case 'help': if (sheet && page === 'guide') shutSheet(); else openGuide(); draw(); break;
       case 'buy': shop(v); break;
       case 'equip': equipI(+v); break;
       case 'unequip': unequipS(v); break;
@@ -870,6 +912,8 @@
     line = []; life = newLife(1); known = [...B.schools.start]; schools = ['arcane']; cur = 'bolt';
     bars = [Array(10).fill(null), Array(10).fill(null)];
     chest = []; heirsBought = 0; quests = {}; pack = null; page = 'stats'; waypoints = {}; entry = { d: 'trial', depth: 1 }; ingots = 0;
+    // The cards again, unlike the tips: they say what THIS line has opened.
+    cards = {}; guideAt = 'moving';
     modal = null; newRun(); camp = true; save(); draw();
   }
   // Hovering a slot shows its spell's card (and its growth buttons).
@@ -946,6 +990,7 @@
     if (hover && hover.vx != null) { hover.x = hover.vx + cam.x; hover.y = hover.vy + cam.y; }
   }
   function draw() {
+    nextCard();
     // Gear can change out of sight of gearMsg (a death, the chest, a load):
     // the spells' points always match what is worn when anything is drawn.
     R.fitMastery(mastery, s.hero);
@@ -1355,9 +1400,9 @@
     if (showShop) $('shop').view = shopHtml();
     // The item card goes when what it describes is no longer on screen.
     if (itemHover && !document.querySelector(`[data-item="${itemHover}"]`)) { itemHover = null; showItemCard(); }
-    // Help, and the slot chooser.
+    // The dialogs.
     $('modal').style.display = modal ? '' : 'none';
-    if (modal === 'help') $('modal').view = $('helpText').innerHTML;
+    if (modal === 'card') $('modal').view = cardHtml();
     if (modal === 'pick') $('modal').view = pickHtml();
     if (modal === 'confirm') $('modal').view = confirmHtml();
     if (modal === 'save') $('modal').view = saveHtml();
@@ -1569,7 +1614,7 @@
   // ---- the sheet's pages (the menu pass) ----
   // Test 14: Dungeons once there is a town (readable mid-run; entered from
   // town), and the freed merchant's page while in town.
-  const pages = () => ['stats', 'spells', 'items', 'quests', ...(town() ? ['dungeons'] : []), ...(town() && camp ? ['merchant'] : []), ...(forgeOpen() ? ['forge'] : [])];
+  const pages = () => ['stats', 'spells', 'items', 'quests', ...(town() ? ['dungeons'] : []), ...(town() && camp ? ['merchant'] : []), ...(town() && camp && rescued('smith') ? ['forge'] : []), 'guide', 'news'];
   // Items: what is worn, the bag, and the chest, on one page (Tom: one
   // place for everything, sorted and filtered, not a screen each).
   const FILTERS = {
@@ -1655,6 +1700,35 @@
     }).join('');
     return `<div class="muted small" style="margin-bottom:8px">Depth makes every dungeon harder, and each new dungeon is harder than the last at the same depth. A waystone you touch stays an entry for your whole line.</div>${cards}`;
   }
+  // The guide's page: the sections open to the line, one at a time.
+  function guidePage() {
+    const open = GUIDE.open(deeds()), x = open.find((x) => x.k === guideAt) || open[0];
+    return `<div class="tools">${open.map((o) => `<button data-do="guide" data-v="${o.k}" class="${o === x ? 'on' : ''}">${o.title}</button>`).join('')}</div>
+      <div class="guide"><h2>${x.title}</h2>${x.lead()}${GUIDE.first(x)}${x.more ? x.more() : ''}</div>
+      ${open.length < GUIDE.SECTIONS.length ? '<div class="muted small" style="margin-top:14px">More pages open here as your line gets deeper.</div>' : ''}`;
+  }
+  // What's new: CHANGELOG.md, one version at a time, newest first. Fetched
+  // when first looked at; past the browser's cache (no-cache asks the site
+  // whether its copy is still good), so a new version's notes are there as
+  // soon as it is. A page opened from a folder may not fetch: it says so.
+  function newsPage() {
+    if (seen !== B.version) { seen = B.version; save(); }
+    if (news === null) {
+      news = [];
+      fetch('CHANGELOG.md', { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); })
+        .then((t) => { news = GUIDE.notes(t); }).catch(() => { news = false; }).finally(() => draw());
+    }
+    if (!news) return '<div class="muted">The change notes did not load. They are in CHANGELOG.md, next to the game.</div>';
+    if (!news.length) return '<div class="muted">Fetching the change notes…</div>';
+    const x = news.find((n) => n.version === newsAt) || news[0];
+    return `<div class="tools">${news.map((n) => `<button data-do="news" data-v="${n.version}" class="${n === x ? 'on' : ''}">${n.version}</button>`).join('')}</div>
+      <div class="guide"><h2>Version ${x.version} <span class="muted small">${x.date}</span></h2>${x.html}</div>`;
+  }
+  function cardHtml() {
+    const x = GUIDE.of(card);
+    return `<h2 class="t-r-rare">${x.card}</h2><div class="guide">${x.lead()}${GUIDE.first(x)}</div>
+      <div style="margin-top:12px"><button data-do="shutCard">Got it (Enter)</button> <button data-do="readCard">Read more in the guide</button> <span class="muted small" style="margin-left:8px">The Guide is a page on your character sheet.</span></div>`;
+  }
   function saveHtml() {
     const I = incoming, close = '<button data-do="close">Close (Esc)</button>';
     if (I && !I.error) return `<h2>Load this save?</h2>
@@ -1665,7 +1739,7 @@
       <div style="margin:8px 0 12px">The game saves by itself, in this browser, for this address only. Export writes your save to a file: keep it as a backup, or import it where you play next, in another browser or from another address.</div>
       ${I ? `<div class="t-bad" style="margin:8px 0 12px">${I.error}</div>` : ''}
       <button data-do="export">Export to a file</button> <button data-do="import">Import from a file…</button> <span style="float:right">${close}</span>
-      <div class="muted small" style="margin-top:10px">Descendant ${B.version}</div>`;
+      <div class="row" style="margin-top:14px"><span class="muted small">Descendant ${B.version}</span><button data-do="forget" class="muted small">Forget everything…</button></div>`;
   }
   function confirmHtml() {
     if (asking === 'dive') return `<h2>Go down as you are?</h2><ul style="margin:8px 0 12px;padding-left:18px">${unready().map((w) => `<li>${w}</li>`).join('')}</ul>
@@ -1717,8 +1791,8 @@
     // The menu (Tom: Final Fantasy style, one page at a time, so nothing
     // fights for room). A page joins the menu once it has something on it.
     const spellPts = castable().some((k) => R.freePoints(mastery, k) > 0);
-    const NAMES = { stats: 'Stats', spells: 'Spells', items: 'Items', quests: 'Quests', dungeons: 'Dungeons', merchant: 'Merchant', forge: 'Forge' };
-    const badge = { stats: left > 0 ? left : '', spells: spellPts ? '•' : '', items: '', quests: pack ? '!' : '', dungeons: '', merchant: '', forge: '' };
+    const NAMES = { stats: 'Stats', spells: 'Spells', items: 'Items', quests: 'Quests', dungeons: 'Dungeons', merchant: 'Merchant', forge: 'Forge', guide: 'Guide', news: 'What\'s new' };
+    const badge = { stats: left > 0 ? left : '', spells: spellPts ? '•' : '', items: '', quests: pack ? '!' : '', dungeons: '', merchant: '', forge: '', guide: '', news: seen === B.version ? '' : '•' };
     const menu = pages().map((p, i) => `<button data-do="page" data-v="${p}" class="${p === page ? 'on' : ''}"><span class="k">${i + 1}</span>${NAMES[p]}${badge[p] !== '' ? ` <b class="t-good">${badge[p]}</b>` : ''}</button>`).join('');
     // The purse, under the menu (Tom, 2026-12-21): the sheet covers the top
     // bar, so gold and experience were out of sight exactly where they are
@@ -1734,7 +1808,9 @@
       : page === 'items' ? itemsPage()
         : page === 'quests' ? questsPage()
         : page === 'dungeons' ? dungeonsPage()
-        : page === 'forge' ? forgeHtml()
+        : page === 'guide' ? guidePage()
+        : page === 'news' ? newsPage()
+        : page === 'forge' ? (forgeOpen() ? forgeHtml() : `<div class="muted">The smith works for a hero who has been down: come back with ${life.name} after a dive.${ingots ? ` Your line's ${ingots === 1 ? 'ingot is' : `${ingots} ingots are`} safe with him.` : ''}</div>`)
         : page === 'merchant' ? (shopOpen() ? shopHtml() : `<div class="muted">The merchant trades with a hero who has been down: ${life.name} has nothing to sell and no gold yet. Come back after a dive.</div>`)
           : `<h3>Attributes · ${R.placed(stats)} of ${budget()} placed${left ? ` · <span class="t-good">${left} to place</span>` : ''}</h3><div class="attrs">${attrs}</div>
          <div class="row attrs" style="margin-top:6px"><span>Banked experience <b>${bank.xp}</b></span><button data-do="buyPoint" ${bank.xp >= price ? '' : 'disabled'}>Buy a point: ${price}</button></div>
@@ -1855,6 +1931,13 @@
     } catch (e) { console.warn('saved run not loaded:', e); }
     newRun();
   })();
+  if (!cards) cards = Object.fromEntries(GUIDE.open(deeds()).filter((x) => x.card).map((x) => [x.k, 1]));
+  // The page updates by itself, so say when it has. Until the notes are
+  // looked at, but never twice in the log a reload brings back.
+  if (seen !== B.version) {
+    const msg = `The game has been updated to version ${B.version}: What's new, on your character sheet, says what changed.`;
+    if (!log.some((e) => e.msg === msg)) say([{ t: 'tip', msg }]);
+  }
   if (broken) say([{ t: 'bad', msg: `Your save did not load (${broken.message}). Saving is OFF so it is not overwritten: nothing you do now is kept. Report this before playing on.` }]);
   addEventListener('pagehide', () => save());
   draw();

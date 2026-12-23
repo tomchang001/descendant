@@ -1,0 +1,209 @@
+// The guide's words (Tom, 2026-12-22: a player asked for one). The Guide page
+// on the sheet shows every section open to the line; a section with `card`
+// also shows its `lead` once, in a dialog, the moment it opens.
+//
+// Two rules keep it true:
+// - A thing is explained here once. The dialog and the page show the same
+//   `lead`, so they cannot disagree.
+// - A number that balance.js holds is read from it, never typed. The help
+//   text this replaced said "one in fifty" of epics for two days after they
+//   went to one in ten, and five heirloom places after the smith made it ten.
+//
+// Pure, like rules.js: it runs in Node (tests/tguide.js) and touches no page.
+// `q` is what the line has done: { conquer, shadow, smith, lore }.
+(function (root) {
+  const B = typeof module !== 'undefined' ? require('./balance.js') : root.BAL;
+  const I = B.items, F = I.forge, H = I.heirloom, S = B.schools, W = B.shop;
+  const pct = (x) => `${Math.round(x * 100)}%`, num = (n) => n.toLocaleString('en-US');
+  const col = (c, t) => `<b style="color:${c}">${t}</b>`, kb = (...k) => k.map((x) => `<kbd>${x}</kbd>`).join(' ');
+  const ul = (...li) => `<ul>${li.filter(Boolean).map((x) => `<li>${x}</li>`).join('')}</ul>`;
+  const table = (rows) => `<table>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>`;
+  const names = (ks) => ks.map((k) => B.spells[k].name).join(', ');
+  const school = (c) => col(S[c].color, S[c].name);
+  const rar = (k, t) => col(I.rarity[k].color, t);
+  const share = (k) => pct(I.rarity[k].at1);
+  const plain = () => pct(1 - ['magic', 'rare', 'epic'].reduce((t, k) => t + I.rarity[k].at1, 0));
+  const span = ([a, b]) => a === b ? `${a}` : `${a} or ${b}`;
+  const bookPrices = () => { const p = S.order.map((c) => S[c].price).filter(Boolean), lo = Math.min(...p), hi = Math.max(...p); return lo === hi ? `${lo}` : `${lo}–${hi}`; };
+  const smithAt = () => Object.entries(B.dungeons.warrens.captives).find(([, who]) => who === 'smith')[0];
+
+  const SECTIONS = [
+    {
+      k: 'moving', title: 'Moving and fighting', open: () => true,
+      lead: () => ul(
+        'Nothing moves until you do. Take all the time you like over a turn.',
+        `The nearest monster you can see is your target (the blue square). A number key casts at it.`,
+        `Monsters that are asleep show a "z" and a yellow circle: how close you can get before they wake. One that wakes also wakes the sleepers near it.`,
+        `Mana comes back in about ${Math.round(1 / B.hero.mpRest)} steps once no awake monster can see you, and not while one can, unless your gear gives some. Out of mana? Break the line of sight, or hit with your staff, which costs nothing.`,
+        `Health comes back slowly. ${kb('X')} rests until you are healed or something turns up. Your @ goes red below a quarter.`),
+      more: () => `<h3>Keys</h3>${table([
+        [kb('W', 'A', 'S', 'D'), 'Move (arrows and the numpad work too). Walk into a monster to hit it with your staff'],
+        [kb('Q', 'E', 'Z', 'C'), 'Move diagonally'],
+        [`${kb('Shift')} + a direction`, 'Run, until something interesting happens. Not while a monster is after you'],
+        [`${kb('1')} to ${kb('0')}`, `Cast the spell in that slot. With ${kb('Shift')}, the second bar`],
+        [kb('Tab'), 'Target the next monster'],
+        [kb('F'), 'Cast the last spell again. A click on the map casts it there'],
+        [kb('Space'), 'Wait one turn'],
+        [kb('X'), 'Rest'],
+        [kb('Enter'), 'Use what you stand on: stairs, a portal, a waystone'],
+        [kb(...['heal', 'mana', 'map'].map((k) => W[k].key.toUpperCase())), 'Drink a healing potion, drink a mana potion, read a scroll of mapping'],
+        [kb('I'), 'Your character sheet. The number keys turn its pages'],
+        [kb('Esc'), 'Close what is open, or open this guide'],
+      ])}`,
+    },
+    {
+      k: 'spells', title: 'Spells and schools', open: () => true,
+      lead: () => ul(
+        `You start with ${names(S.start)}. The merchant (${col('#7ce0a0', 'M')}, on depth ${B.dungeons.trial.merchant.join(' and ')} of the ${B.dungeons.trial.name}) sells a book for each school, ${bookPrices()} gold. <b>A book is learned for good</b>: every heir after you knows it.`,
+        `You can use ${S.max} schools at a time. You can change them before a new hero's first step, and not again in that hero's life.`,
+        `Spells get better with use. Every cast that hits counts, and at ${B.mastery.step} hits the spell earns its first point; each point after takes longer. The slot glows when one is waiting: hover it and press a +.`,
+        `A spell holds ${B.mastery.pool} points at most, too few for everything, so choose what it is for. A new hero can move them all again.`),
+      more: () => `<h3>The schools</h3>${table([
+        [school('arcane'), `${names(S.arcane.spells)}. Straight damage to one target, and seeing monsters through walls`],
+        [school('fire'), `${names(S.fire.spells)}. Hits groups and leaves them burning`],
+        [school('cold'), `${names(S.cold.spells)}. Slows monsters, blocks their way, and a shield for you`],
+        [school('storm'), `${names(S.storm.spells)}. Stuns, jumps from monster to monster, and moves you out of trouble`],
+      ])}<h3>Good to know</h3>${ul(
+        'Right-click a slot to choose what goes in it. Hover it to read the spell.',
+        'Rings on a monster: ice-blue is chilled (half speed), rose is crippled, orange is burning, yellow is kindled.',
+        `Spells ruin loot on the ground where they land: ${col('#ff8a4a', 'fire burns scrolls')} and ${col('#8fa8ff', 'arcane shatters potions')}.`)}`,
+    },
+    {
+      k: 'gear', title: 'Gear', open: () => true,
+      lead: () => ul(
+        `Walk over an item to pick it up. ${kb('I')} then ${kb('3')} opens your items: click one to wear it, and hover it first to compare it with what you have on.`,
+        '<b>Depth matters more than colour.</b> The deeper an item was found, the stronger its numbers, so a good find from early on is soon beaten by a plainer one from further down.',
+        'Not sure what to look for? Constitution keeps you alive, and Intelligence makes every spell hit harder. Your own school\'s bonus beats Intelligence, but only for that school.'),
+      more: () => `<h3>Colours</h3>${table([
+        ['Plain', `${plain()} of finds. No bonuses`],
+        [rar('magic', 'Magic'), `${share('magic')}. ${span(I.rarity.magic.affixes)} bonuses`],
+        [rar('rare', 'Rare'), `${share('rare')}. ${span(I.rarity.rare.affixes)} bonuses`],
+        [rar('epic', 'Epic'), `${share('epic')}. ${span(I.rarity.epic.affixes)} strong bonuses, and a gift to one school that nothing else has`],
+      ])}<h3>Good to know</h3>${ul(
+        'Armour cuts a share off every hit, and fades as you go deeper: keep replacing it.',
+        `${I.bases.chain.name} and ${I.bases.plate.name.toLowerCase()} protect best but add ${I.bases.plate.spellCost} mana to every spell. In ${I.bases.plate.name.toLowerCase()} you cannot dodge.`,
+        `Your bag holds ${I.bag}. Right-click an item in it to drop it. The merchant buys what you don't want.`,
+        'The Pick up buttons on the Items page choose which colours you walk past.')}`,
+    },
+    {
+      k: 'heirs', title: 'Death and heirs', open: () => true,
+      lead: () => ul(
+        'You will die, and that is how the game goes on: an heir takes up the staff.',
+        `<b>The heir keeps</b> your attributes, banked experience, every book learned, and ${pct(B.generations.keep)} of the practice you put into each spell.`,
+        '<b>Lost:</b> gold, gear and potions.',
+        `<b>Your pack</b> (${col('#ff9a4a', '&amp;')}) stays where you fell, with your best rare or epic and ${I.pack.gold === 0.5 ? 'half' : pct(I.pack.gold)} your gold, guarded by whatever killed you. Your heir can win it back, but if they die first it is gone.`,
+        `<b>Experience is never lost.</b> Spend it on the Stats page: every attribute point you buy is there for all your heirs.`),
+      more: () => `<h3>Good to know</h3>${ul(
+        'Before a new hero\'s first step you can move everything: attributes, schools and spell points. After it, new points still go in but nothing comes back out.',
+        `<b>Retire…</b> on the Stats page ends a hero by choice, to change schools or points. It costs what a death costs, and leaves no pack.`)}`,
+    },
+    {
+      k: 'town', title: 'The town', open: (q) => q.conquer, card: 'There is a town now',
+      lead: () => ul(
+        'The merchant you freed keeps shop here: the <b>Merchant</b> page. Between dives you are rested, and you keep your gold and gear.',
+        `The <b>Dungeons</b> page is where you choose where to go. The ${B.dungeons.abyss.name} is open, from depth ${B.dungeons.abyss.top}.`,
+        `<b>Heirlooms</b> are open: mark an item with ★ on the Items page and it outlives its owner, waiting in the chest for the next hero. You have one place, and can buy ${H.prices.length} more with experience (the first costs ${num(H.prices[0])}).`),
+      first: 'Put a ★ on your best item before you go back down.',
+      more: () => `<h3>Getting back to town</h3>${ul(
+        `<b>Waystones</b> (${col('#5ce0d0', '*')}) stand on some levels. Touch one and your whole line can start from it. ${kb('Enter')} on it takes you to town.`,
+        'The stairs up from a dungeon\'s top level lead to town too, and so does the portal at its bottom.')}<h3>Heirlooms</h3>${ul(
+        'When a hero dies or retires, their heirlooms go to the chest on the Items page.',
+        'They stay there, safe, until you click one to send it down with the next hero. Each hero takes only the ones you clicked.')}`,
+    },
+    {
+      k: 'monsters', title: 'Elites and resistances', open: (q) => q.conquer,
+      lead: () => ul(
+        `<b>Elites</b> are monsters with a trait in their name, like ${Object.values(B.elites.traits).slice(0, 3).map((t) => t.name).join(', ')}. ${B.elites.hp} times the health and a harder hit, but they always drop an item and give ${B.elites.xp} times the experience and gold. You may walk away from one.`,
+        `<b>Fire, cold and storm monsters</b> take ${B.elements.own === 0.5 ? 'half' : pct(B.elements.own)} damage from their own element, and it won't burn, chill or shock them. Bring a second school.`,
+        `<b>Their hits on you</b> are ${B.elements.split === 0.5 ? 'half their element and half physical' : `${pct(B.elements.split)} their element and the rest physical`}. Resistance on your gear stops the first part and armour the second, so you want both. Resistance stops at ${pct(I.resistCap)}.`),
+    },
+    {
+      k: 'shadow', title: 'Shadow', open: (q) => q.shadow, card: `The ${S.assassination.book}`,
+      lead: () => ul(
+        `A new school, ${school('assassination')}, that no merchant sells: ${names(S.assassination.spells)}. Your line knows it for good.`,
+        'It fights up close, with your <b>weapon and Strength</b>. Intelligence does nothing for it, so look for Strength and Keen on your gear.',
+        `It takes one of your ${S.max} school places. If both are full, a new hero can take it up before their first step.`),
+      first: `${B.spells.hamstring.name} a monster to cripple it, then ${B.spells.exploit.name}: it hits harder on anything with a weakness.`,
+      more: () => `<h3>Weaknesses ${B.spells.exploit.name} looks for</h3>${ul(
+        'Burning, chilled, crippled, frozen, kindled or shocked.',
+        'Heavy monsters and bosses, always.',
+        'Asleep, or only just awake: the move right after its "!".',
+        'One is enough. More than one adds nothing.')}<h3>${B.spells.stalk.name}</h3>${ul(
+        'It shrinks the yellow circles, so you can reach a sleeper before it wakes, and it helps you dodge.')}`,
+    },
+    {
+      k: 'smith', title: 'The Blacksmith', open: (q) => q.smith, card: 'The Blacksmith is free',
+      lead: () => ul(
+        'He has set up a <b>Forge</b> in town. It has its own page on your sheet, and works between dives while your hero lives.',
+        `<b>Salvage</b> an epic you don't want: it breaks into ${F.salvage.epic} ingots. The smith keeps them for your line, so a death doesn't take them.`,
+        `<b>Reforge</b> one bonus on a rare or epic: ${F.reforge} ingots a try. You are offered it again at a new strength, or one of ${F.offers} others. Take one, or keep what you had.`,
+        `<b>${H.smith.length} more heirloom places</b> are for sale on the Items page, from ${num(H.smith[0])} experience.`),
+      first: 'Save your ingots for a piece with one bad bonus: only one bonus on each piece can ever be reforged.',
+      more: () => `<h3>Good to know</h3>${ul(
+        'Once you reforge a bonus it is marked ⚒. You can try that one again as often as you like, but no other on that piece.',
+        'An epic\'s gift to its school cannot be reforged.',
+        'Heirlooms can be reforged, even in the chest. They can\'t be salvaged until you take the ★ off.',
+        'Ingots come from epics and nowhere else, so stop selling them.')}`,
+    },
+    {
+      k: 'lore', title: 'The Loremaster', open: (q) => q.lore, card: 'The Loremaster comes home',
+      lead: () => ul(
+        `<b>A second book for every school</b>, three new spells each: at the bottom of the Merchant page, ${num(S.tier2Price)} gold. Like the first books, it is learned for good.`,
+        '<b>One hero has to carry all that gold.</b> A death leaves only part of it in the pack, and retiring loses it all. Once you have enough, go and buy.',
+        `<b>His teaching</b> is at the bottom of the Stats page, for experience, from ${num(B.lineUps.prices[0])}. It is your line's for good.`,
+        `<b>A new dungeon</b>, the ${B.dungeons.vale.name}: the Dungeons page.`),
+      first: 'Buy the second book of the school you use most.',
+      more: () => `<h3>What he teaches</h3>${table([
+        [`<b>${B.lineUps.learn.name}</b>`, `Spells earn points faster: up to ${pct(B.lineUps.learn.per * B.lineUps.prices.length)} faster`],
+        [`<b>${B.lineUps.keep.name}</b>`, `Heirs keep more of your practice: ${pct(B.generations.keep)}, up to ${pct(B.generations.keep + B.lineUps.keep.per * B.lineUps.prices.length)}`],
+        [`<b>${B.lineUps.last.name}</b>`, `Spells you cast on yourself last longer: up to ${1 + B.lineUps.last.per * B.lineUps.prices.length} times as long`],
+      ])}<h3>Before the ${B.dungeons.vale.name}</h3>${ul(
+        'Everything there is made of cold: cold spells do half damage to it, and its hits chill you.',
+        'Look for cold resistance on your gear, and take a school that isn\'t Cold.')}`,
+    },
+  ];
+
+  // ---- the change notes ----
+  // The What's new page is CHANGELOG.md itself, read by the page: written
+  // for players already, and one file cannot disagree with itself. Only the
+  // Markdown it uses is known here: ## a version, **a heading**, - bullets
+  // (two spaces in: one under another), and **bold** inside a line. A
+  // version with no date is not out yet, and is left off.
+  function notes(md) {
+    const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+    return md.replace(/\r/g, '').split(/^## /m).slice(1).map((part) => {
+      const lines = part.split('\n'), h = /^([\w.]+) \((\d.*)\)$/.exec(lines[0].trim());
+      if (!h) return null;
+      // Wrapped lines are joined to the one they carry on.
+      const items = [];
+      for (const l of lines.slice(1)) {
+        const b = /^( *)- (.*)$/.exec(l), last = items[items.length - 1];
+        if (!l.trim()) items.push(null);
+        else if (b) items.push({ deep: b[1] ? 2 : 1, t: b[2] });
+        else if (last) last.t += ` ${l.trim()}`;
+        else items.push({ deep: 0, t: l.trim() });
+      }
+      let html = '', deep = 0;
+      const to = (d) => { while (deep < d) { html += '<ul>'; deep++; } while (deep > d) { html += '</ul>'; deep--; } };
+      for (const x of items) {
+        if (!x) continue;
+        to(x.deep);
+        const head = !x.deep && /^\*\*([^*]+)\*\*$/.exec(x.t);
+        html += head ? `<h3>${esc(head[1])}</h3>` : x.deep ? `<li>${inline(x.t)}</li>` : `<p>${inline(x.t)}</p>`;
+      }
+      to(0);
+      return { version: h[1], date: h[2], html };
+    }).filter(Boolean);
+  }
+
+  const GUIDE = {
+    notes,
+    SECTIONS,
+    // The sections this line may read, in order.
+    open: (q) => SECTIONS.filter((x) => x.open(q)),
+    of: (k) => SECTIONS.find((x) => x.k === k),
+    first: (x) => x.first ? `<div class="first"><b>First:</b> ${x.first}</div>` : '',
+  };
+  if (typeof module !== 'undefined') module.exports = GUIDE; else root.GUIDE = GUIDE;
+})(this);

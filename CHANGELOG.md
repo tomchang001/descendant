@@ -1,5 +1,20 @@
 # Descendant: what changed
 
+## 1.3 (22 December)
+
+**A guide**
+- A **Guide** page on the character sheet (Esc or the ? opens it too), in
+  place of the old help: short pages on fighting, spells, gear and what
+  death keeps. New pages open as your line gets further.
+- When something big opens (the town, the Shadow Manual, the Blacksmith,
+  the Loremaster), a card says what it gives you, where to find it and
+  what to do first.
+- A **What's new** page on the character sheet: these notes, for every
+  version. A dot marks it when there is a version you haven't read about.
+- The Forge page stays on the sheet between heroes, and says when the
+  smith will work.
+- Forget everything is in the **Save file…** dialog now.
+
 ## 1.2 (22 December)
 
 **A home on the web**
