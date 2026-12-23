@@ -82,7 +82,7 @@
       ])}<h3>Good to know</h3>${ul(
         'Armour cuts a share off every hit, and fades as you go deeper: keep replacing it.',
         `${I.bases.chain.name} and ${I.bases.plate.name.toLowerCase()} protect best but add ${I.bases.plate.spellCost} mana to every spell. In ${I.bases.plate.name.toLowerCase()} you cannot dodge.`,
-        `Your bag holds ${I.bag}. Right-click an item in it to drop it. The merchant buys what you don't want.`,
+        `Your bag holds ${I.bag} items until somebody makes your line a bigger one. Right-click an item in it to drop it. The merchant buys what you don't want.`,
         'The Pick up buttons on the Items page choose which colours you walk past.')}`,
     },
     {
@@ -143,7 +143,7 @@
         'Once you reforge a bonus it is marked ⚒. You can try that one again as often as you like, but no other on that piece.',
         'An epic\'s gift to its school cannot be reforged.',
         'Heirlooms can be reforged, even in the chest. They can\'t be salvaged until you take the ★ off.',
-        'Ingots come from epics and nowhere else, so stop selling them.')}`,
+        'Ingots come from epics, and later from ore. Stop selling epics.')}`,
     },
     {
       k: 'lore', title: 'The Loremaster', open: (q) => q.lore, card: 'The Loremaster comes home',
@@ -166,6 +166,19 @@
         `Almost everything there is made of storm: storm spells do half damage to it, and its hits go through ${B.elements.bare.storm === 0.5 ? 'half' : pct(1 - B.elements.bare.storm)} of your armour.`,
         'You won\'t keep your distance for long. Take something for a monster that is already beside you.',
         'Look for storm resistance on your gear, and take a school that isn\'t Storm.')}`,
+    },
+    {
+      k: 'mines', title: `The ${B.dungeons.mines.name}`, open: (q) => q.mines, card: 'The Blacksmith wants his mines back',
+      lead: () => ul(
+        `<b>A new dungeon</b>, the ${B.dungeons.mines.name}, on the Dungeons page: as deep as the valley\'s three to start with, and ${B.dungeons.mines.bottom - B.dungeons.vale.bottom} levels deeper by the end. Go in any order.`,
+        '<b>Walls don\'t hold there.</b> Kobolds dig through rock to get behind you, and their kegs blow it open. A corridor buys you a few turns, not a fight.',
+        'Nothing in it is fire, cold or storm. <b>Wear armour</b> and leave the resistance at home.',
+        `Down there, someone can sew your line a bigger bag, and clearing it opens ${H.mines.length} more heirloom places.`),
+      first: 'When the ground cracks or a keg lands, move first and fight after.',
+      more: () => `<h3>Ore</h3>${ul(
+        `Some levels have a vein of ore in a wall, in copper-coloured spots. Walk into it ${B.vein.blows} times for ${B.vein.ingots === 1 ? 'an ingot' : `${B.vein.ingots} ingots`}.`,
+        'The first blow is loud: it wakes whatever sleeps nearby. Clear the rooms around it first.')}<h3>Rust</h3>${ul(
+        `A rust mite's bite takes ${pct(B.monsters.rustMite.rusts.per)} of your armour each time, up to ${pct(B.monsters.rustMite.rusts.max)}. It comes back once nothing is after you.`)}`,
     },
   ];
 
@@ -196,6 +209,12 @@
     t.ward ? `every ${t.ward.every} of its actions, wraps the monster nearest you within ${t.ward.range} tiles of it in ice that takes the next ${pct(t.ward.share)} of its health in damage` : null,
     t.charge ? `charges along a row, column or diagonal from 2-${t.charge.range} tiles: x${t.charge.x} its hit, and you are thrown back ${t.charge.push}; then not for ${t.charge.every} of its actions` : null,
     t.breath ? `breathes ${{ cold: 'frost', storm: 'lightning' }[t.element] || t.element} within ${t.breath.range} tiles every ${t.breath.every} of its actions: x${t.breath.x} its hit` : null,
+    t.digs ? 'digs through rock when the way round is long, or when its own kind are in the way' : null,
+    t.keg ? `every ${t.keg.every} of its actions, lobs a keg beside you that goes off a turn later: x${t.keg.x} its hit on you, damage to every monster near it, and the rock round it falls in` : null,
+    t.rusts ? `each bite that lands eats ${pct(t.rusts.per)} of your armour, up to ${pct(t.rusts.max)}, back once nothing is after you` : null,
+    t.drives ? `others of its family within ${t.drives.radius} tiles act x${t.drives.x} as fast` : null,
+    t.mends ? `heals ${pct(t.mends)} of its health a turn unless it is burning` : null,
+    t.dives ? `every ${t.dives.up} turns goes under the floor for ${t.dives.under}, where only burns it already has can hurt it, and comes up where you stood ${t.dives.warn} turns before: x${t.dives.x} its hit to anyone within ${t.dives.radius}` : null,
     t.split ? `splits into ${t.split} of its kind when it dies` : null,
     t.pack ? `hunts in packs of ${t.pack[0]}–${t.pack[1]}` : null,
     t.drain ? `every hit that lands also drains ${t.drain} of your mana` : null,
@@ -246,6 +265,14 @@
     cliffGiant: ['It picks up a rock, and looks at you, and weighs it.', 'The one thing here with no storm in it: lightning hurts it in full, and your armour works. Get out of its sight, not just away.'],
     stormWhelp: ['The clever one of the three.', 'Everything does a little less to it. Its breath goes through armour, so stay further off than it reaches.'],
     tempest: ['The storm has a middle, and the middle has noticed you.', 'Distance won\'t save you: he leaps. Move away just after he lands, not before, and break his conduits when they stand together with him.'],
+    kobold: ['It has a pick, a lamp, and no respect for walls.', 'Hold a corridor and one of them will dig round to the other end of it. Kill the pack while they are still in a bunch.'],
+    sapper: ['It is humming, and it is carrying something that fizzes.', 'One step away from the keg is enough. Better still, leave the keg to whoever was following you.'],
+    rustMite: ['It licks your armour, and seems to like it.', 'Every bite makes everything else here hit harder. Kill it early, and get out of the fight now and then to let your armour recover.'],
+    foreman: ['He does no digging himself. He mentions this often.', 'The kobolds near him are half again as quick. He stays at the back, so reach over them or go round.'],
+    ironHusk: ['Mining armour, still working. There is nobody in it.', 'Slow, and the best armoured thing of its size. Use fire, cold, storm or Shadow, not arcane.'],
+    caveTroll: ['The holes you put in it are already closing.', 'It heals while you catch your breath. Burn it, or save up and kill it in one go.'],
+    rockWorm: ['The floor moves, and then it is a worm.', 'It goes under before it comes for you. Watch for the cracks, step off them, and hit it while it is up.'],
+    undermaw: ['The miners dug until they reached the roof of its mouth.', 'Nothing reaches it underground, so spend your mana while it is up. Get off cracked ground at once: that is where it is going to be. A burn goes down with it.'],
   };
   // How many kills make a kind's page whole, and whether it is. An entry is
   // { n: kills, old }: old, a kind from a dungeon conquered before kills

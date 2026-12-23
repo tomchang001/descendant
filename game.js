@@ -236,7 +236,9 @@
   const rescued = (who) => !!(quests.rescued && quests.rescued[who]);
   const cleared = (d) => d === 'trial' ? !!quests.conquer : !!(quests.cleared && quests.cleared[d]);
   // A dungeon opens with the town, or (after) with another's conquest.
-  const dungeonOpen = (d) => d === 'trial' || (town() && (!DG(d).after || cleared(DG(d).after)));
+  // The Mines are the smith's to offer, and he can be left behind: the
+  // Warrens fall without freeing him.
+  const dungeonOpen = (d) => d === 'trial' || (town() && (!DG(d).after || cleared(DG(d).after)) && (DG(d).giver !== 'smith' || rescued('smith')));
   const entries = (d) => [DG(d).top, ...(waypoints[d] || [])].filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b);
   const canEnter = (d, depth) => !!B.dungeons[d] && dungeonOpen(d) && entries(d).includes(depth);
   // What a level says as you arrive: where you are, and what is on it.
@@ -246,6 +248,7 @@
     if (s.merchant) bits.push('A merchant keeps shop on this level.');
     if (s.waystone) bits.push('A waystone stands somewhere on this level.');
     if (s.captive && s.captive.who === 'smith') bits.push('Somewhere on this level, hammering: they keep the smith here.');
+    else if (s.captive && s.captive.who === 'miner') bits.push('Somewhere on this level, a light that is not theirs: a lost miner.');
     else if (s.captive) bits.push('The bottom. The lost merchant is down here somewhere.');
     else if (s.bossAt && !s.portal) bits.push('The bottom. Something old is waiting here.');
     else if (s.portal) bits.push('The bottom: somewhere here is a portal to town.');
@@ -306,7 +309,7 @@
     for (const it of chest.filter((x) => x.take)) {
       const slot = it.slot !== 'ring' ? it.slot : !H.gear.ring1 ? 'ring1' : !H.gear.ring2 ? 'ring2' : null;
       if (slot && !H.gear[slot]) H.gear[slot] = it;
-      else if (H.bag.length < B.items.bag) H.bag.push(it);
+      else if (H.bag.length < R.bagMax()) H.bag.push(it);
       else continue;
       delete it.take; chest.splice(chest.indexOf(it), 1); went.push(it.name);
     }
@@ -354,7 +357,7 @@
   // and the Cave of Abyss opens.
   function toTown(how) {
     const H = s.hero, D = R.heroD(H);
-    H.hp = D.hp; H.mp = D.mp; delete H.burn; s.go = null; s.trading = false;
+    H.hp = D.hp; H.mp = D.mp; delete H.burn; delete H.rust; s.go = null; s.trading = false;
     const first = how === 'portal' && s.dungeon === 'trial' && !quests.conquer;
     if (first) quests.conquer = true;
     camp = true; sheet = false; page = 'dungeons'; target = null;
@@ -365,7 +368,7 @@
   function bossDown() {
     s.bossDown = false;
     const d = s.dungeon, D = DG(d);
-    if (cleared(d)) { say([{ t: 'good', msg: `${D.name} is quiet again. The portal home is open where he fell.` }]); return; }
+    if (cleared(d)) { say([{ t: 'good', msg: `${D.name} is quiet again. The portal home is open where ${B.monsters[D.boss.k].they || 'he'} fell.` }]); return; }
     quests.cleared = { ...(quests.cleared || {}), [d]: true };
     if (D.prize) {
       quests.books = [...(quests.books || []), D.prize];
@@ -383,6 +386,7 @@
       const opens = B.dungeons.order.filter((x) => DG(x).giver === 'loremaster').map((x) => `the ${DG(x).name}`);
       if (opens.length) say([{ t: 'r-rare', msg: `He has work for your line, too: ${opens.join(', ')} (the Quests and Dungeons pages).` }]);
     }
+    if (d === 'mines') say([{ t: 'r-rare', msg: `The smith keeps his word: a bigger chest. ${B.items.heirloom.mines.length} more heirloom places are for sale on the Items page.` }]);
     say([{ t: 'r-rare', msg: `${D.name} is conquered.` }]);
   }
   // Retire (Tom, 2026-12-14): end the run by choice, and with it the
@@ -490,7 +494,7 @@
     it.take = !it.take; save(); draw();
   }
   function buyHeir() {
-    const p = R.heirPrice(heirsBought, rescued('smith'));
+    const p = R.heirPrice(heirsBought, rescued('smith'), cleared('mines'));
     if (!quests.conquer || p === null || bank.xp < p) return;
     bank.xp -= p; heirsBought++;
     say([{ t: 'good', msg: `Bought an heirloom place for ${p} experience: ${allowance()} in all.` }]);
@@ -595,7 +599,7 @@
     if (d < 0 ? canEdit() && R.shrink(mastery, k, a) : R.grow(mastery, k, a)) { save(); draw(); }
   }
   // ---- the guide (guide.js) ----
-  const deeds = () => ({ conquer: !!quests.conquer, shadow: !!(quests.books && quests.books.includes('assassination')), smith: rescued('smith'), lore: rescued('loremaster') });
+  const deeds = () => ({ conquer: !!quests.conquer, shadow: !!(quests.books && quests.books.includes('assassination')), smith: rescued('smith'), lore: rescued('loremaster'), mines: dungeonOpen('mines') });
   // A part of the game just opened: its card, once (Tom, 2026-12-22: the
   // log said the smith was free and never that he has a forge). Asked at
   // every draw, so it waits out whatever is in the way (another dialog, a
@@ -658,7 +662,10 @@
       const who = s.rescued; s.rescued = null;
       quests.rescued = { ...(quests.rescued || {}), [who]: true };
       if (who === 'smith') say([{ t: 'r-rare', msg: 'The Blacksmith is free, and sets up his forge in town.' }]);
+      if (who === 'miner') { packs(); say([{ t: 'r-rare', msg: `Your bag holds ${R.bagMax()} now, and so will every heir's.` }]); }
     }
+    // Ore, and what a boss leaves: the line's at once, like experience.
+    if (s.run.ingots) { ingots += s.run.ingots; s.run.ingots = 0; }
     if (s.go) travel();
     // Auto-target (Tom: left hand on Tab and F, right on the mouse).
     if (target && (!s.mons.includes(target) || !knownMon(target))) target = null;
@@ -667,7 +674,8 @@
     save(); draw();
   }
   // Every action goes through here, so the rules see the Pick up choice.
-  const play = (a) => { s.hero.leave = leave; return R.act(s, a); };
+  const packs = () => R.setSack(rescued('miner') ? B.items.sack : 0);
+  const play = (a) => { s.hero.leave = leave; packs(); return R.act(s, a); };
   const act = (a) => { if (camp || s.over) return; say(play(a)); after(); };
   // Cast the chosen spell: a 'self' spell needs no target.
   const castAt = (x, y) => {
@@ -1055,6 +1063,24 @@
         : vis ? (lit ? ((x + y) % 2 ? '#2a2a26' : '#2d2d28') : ((x + y) % 2 ? '#22252e' : '#252832')) : '#14161c';
       cx.fillRect(x * T, y * T, T, T);
     }
+    // An ore vein, in the wall that holds it.
+    for (const v of s.veins || []) {
+      const i = v.y * s.w + v.x;
+      if (!s.seen[i]) continue;
+      cx.fillStyle = s.vis[i] ? '#f0a860' : '#8a6848';
+      for (const [dx, dy, r] of [[0.3, 0.35, 3], [0.65, 0.3, 2.5], [0.5, 0.7, 3.5]]) { cx.beginPath(); cx.arc((v.x + dx) * T, (v.y + dy) * T, r, 0, 7); cx.fill(); }
+    }
+    // Ground about to go: a keg with its fuse lit, and the cracks where
+    // something is coming up. The number is the turns left.
+    const doomed = [...(s.kegs || []).map((k) => [k, R.MT({ k: k.by }).keg.radius, k.left, 'o', '255,190,70']), ...(s.under || []).filter((m) => m.mark).map((m) => [m.mark, R.MT(m).dives.radius, m.under, '', '255,90,70'])];
+    for (const [c, r, left, ch, col] of doomed) {
+      cx.fillStyle = `rgba(${col},.28)`; cx.strokeStyle = `rgba(${col},.9)`;
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (!R.wall(s, c.x + dx, c.y + dy)) cx.fillRect((c.x + dx) * T + 1, (c.y + dy) * T + 1, T - 2, T - 2);
+      cx.strokeRect((c.x - r) * T + 1.5, (c.y - r) * T + 1.5, (2 * r + 1) * T - 3, (2 * r + 1) * T - 3);
+      cx.fillStyle = `rgba(${col},1)`; cx.textAlign = 'right'; cx.textBaseline = 'top'; cx.font = 'bold 12px monospace';
+      cx.fillText(String(Math.max(1, Math.ceil(left - 1e-9))), (c.x + r + 1) * T - 4, (c.y - r) * T + 4);
+      if (ch) { cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = 'bold 16px monospace'; cx.fillText(ch, C(c.x), C(c.y) + 1); }
+    }
     // Frozen Field's blocks: pale ice, fainter once remembered, thinner
     // the fewer blows it has left.
     for (const b of s.ice || []) {
@@ -1093,7 +1119,7 @@
         : l.pot === 'map' ? [[l.x, l.y], '?', '#e0c890', '#6e6450'] : [[l.x, l.y], '!', B.shop[l.pot].hp ? '#e05a4a' : '#5a80e0', '#5a5e6a']),
       ...(s.merchant ? [[[s.merchant.x, s.merchant.y], 'M', '#7ce0a0', '#3e7050']] : []),
       // Test 14: the captive merchant, and the waystone.
-      ...(s.captive ? [[[s.captive.x, s.captive.y], s.captive.who === 'smith' ? 'F' : 'M', s.captive.who === 'smith' ? '#ffb060' : '#7ce0a0', s.captive.who === 'smith' ? '#80583a' : '#3e7050']] : []),
+      ...(s.captive && s.captive.who === 'miner' ? [[[s.captive.x, s.captive.y], 'N', '#ffd890', '#80704a']] : s.captive ? [[[s.captive.x, s.captive.y], s.captive.who === 'smith' ? 'F' : 'M', s.captive.who === 'smith' ? '#ffb060' : '#7ce0a0', s.captive.who === 'smith' ? '#80583a' : '#3e7050']] : []),
       ...(s.waystone ? [[s.waystone, '*', '#5ce0d0', '#2e7068']] : [])];
     for (const [st, ch, on, off, always] of marks) {
       if (!st || (!always && !s.seen[st[1] * s.w + st[0]])) continue;
@@ -1384,6 +1410,8 @@
     if (bf.aura) on.push(`<div style="color:${B.spells.aura.color}">Mana aura: spells +${Math.round((bf.aura.x - 1) * 1000) / 10}%, ${Math.round(bf.aura.reserve * 100)}% held · <b>${bf.aura.left}</b></div>`);
     if (bf.chill) on.push(`<div style="color:${B.monsters.frostJackal.color}">Chilled: half speed · <b>${bf.chill.left}</b></div>`);
     if (H.burn && !camp) on.push(`<div style="color:${B.spells.fireball.color}">Burning: ${H.burn.per} a turn · <b>${H.burn.left}</b></div>`);
+    if (H.rust && !camp) on.push(`<div style="color:${B.monsters.rustMite.color}">Rusted: ${Math.round(H.rust * 100)}% of your armour gone, back once nothing is after you</div>`);
+    if (s.under && s.under.length && !camp) on.push(`<div style="color:#ff8a70">${s.under.some((m) => m.mark) ? 'The ground is cracking: be elsewhere' : 'Something is under the floor'} · <b>${Math.max(1, Math.ceil(Math.min(...s.under.map((m) => m.under)) - 1e-9))}</b></div>`);
     $('buffs').view = on.join('');
     $('buffs').style.display = on.length ? '' : 'none';
     // Under the map: health and mana, side by side.
@@ -1518,7 +1546,7 @@
     const col = (c) => `<b style="color:${B.schools[c].color}">${B.schools[c].name.toLowerCase()}</b>`, tags = GUIDE.tags(t);
     // Its leap, if it has one: when the next may come is what a Blink is
     // timed by.
-    const leapIn = t.leap && m.awake ? ` <span style="color:${t.color}">${m.leapT > 1 ? `Leaps again in ${m.leapT} of its actions.` : 'Ready to leap.'}</span>` : '';
+    const leapIn = t.dives && m.awake && m.upT > 0 ? ` <span style="color:${t.color}">Goes under in ${Math.max(1, Math.ceil(m.upT - 1e-9))}.</span>` : t.leap && m.awake ? ` <span style="color:${t.color}">${m.leapT > 1 ? `Leaps again in ${m.leapT} of its actions.` : 'Ready to leap.'}</span>` : '';
     if (m.guard) tags.unshift(`guards ${m.guard}'s pack: half again as hardy, twice the experience`);
     if (m.escort) tags.unshift('the boss\'s escort: half again as hardy, twice the experience');
     if (t.boss) tags.unshift('boss: its death opens the way out');
@@ -1701,9 +1729,10 @@
     return `<button ${act && !lock ? `data-do="${act}" data-v="${v}"` : 'aria-disabled="true"'} data-item="${ref}" class="${cls}${lock ? ' lock' : ''}" style="border-color:${col}66">${star}<span class="sl">${B.items.slotNames[it.slot === 'ring' ? 'ring1' : it.slot]}</span><span style="color:${col}">${it.name}</span></button>`;
   }
   function itemsPage() {
-    const live = gearOk(), H = s.hero, price = R.heirPrice(heirsBought, rescued('smith')), cap = allowance();
+    packs();
+    const live = gearOk(), H = s.hero, price = R.heirPrice(heirsBought, rescued('smith'), cleared('mines')), cap = allowance();
     const heirRow = quests.conquer
-      ? `<div class="row"><span>Heirlooms: <b>${marked()} of ${cap}</b> places · banked experience <b>${bank.xp}</b></span>${price === null ? `<span class="muted small">Your line can keep no more heirlooms${rescued('smith') ? '' : ' for now'}.</span>` : `<button data-do="buyHeir" ${bank.xp >= price ? '' : 'disabled'}>Buy a place: ${price} experience</button>`}</div>`
+      ? `<div class="row"><span>Heirlooms: <b>${marked()} of ${cap}</b> places · banked experience <b>${bank.xp}</b></span>${price === null ? `<span class="muted small">Your line can keep no more heirlooms${rescued('smith') && cleared('mines') ? '' : ' for now'}.</span>` : `<button data-do="buyHeir" ${bank.xp >= price ? '' : 'disabled'}>Buy a place: ${price} experience</button>`}</div>`
       : `<div class="muted small">Heirlooms open to your line when the dungeon is first conquered (Quests). Until then, a death loses everything carried but the best rare piece and half the gold, left in a pack where you fell.</div>`;
     const tools = `<div class="tools"><span class="muted small">Show</span>${Object.entries(FILTERS).map(([k, [n]]) => `<button data-do="filter" data-v="${k}" class="${k === itemFilter ? 'on' : ''}">${n}</button>`).join('')}
       <span class="muted small" style="margin-left:10px">Sort</span>${Object.entries(SORTS).map(([k, n]) => `<button data-do="sort" data-v="${k}" class="${k === itemSort ? 'on' : ''}">${n}</button>`).join('')}
@@ -1720,9 +1749,9 @@
       ? cell(it, `worn:${sl}`, 'unequip', sl)
       : `<button class="empty" disabled><span class="sl">${B.items.slotNames[sl]}</span></button>`; }).join('');
     const bagList = shown(H.bag), hidden = H.bag.length - bagList.length;
-    const bag = bagList.map(([it, i]) => cell(it, `bag:${i}`, 'equip', i)).join('') + (itemFilter === 'all' ? empty(B.items.bag - H.bag.length) : '');
+    const bag = bagList.map(([it, i]) => cell(it, `bag:${i}`, 'equip', i)).join('') + (itemFilter === 'all' ? empty(R.bagMax() - H.bag.length) : '');
     return `${heirRow}${tools}<div class="itemcols"><div><h3>Worn</h3><div class="small" style="margin-bottom:6px">${armourText(R.kit(H))}</div><div class="gear worn">${worn}</div></div>
-      <div><h3>Bag · ${H.bag.length} of ${B.items.bag} <span class="muted hint">· click to wear, ${camp ? '' : 'right-click to drop, '}hover to compare${hidden ? ` · ${hidden} hidden by the filter` : ''}</span></h3><div class="gear bag">${bag}</div>${chestHtml}</div></div>`;
+      <div><h3>Bag · ${H.bag.length} of ${R.bagMax()} <span class="muted hint">· click to wear, ${camp ? '' : 'right-click to drop, '}hover to compare${hidden ? ` · ${hidden} hidden by the filter` : ''}</span></h3><div class="gear bag">${bag}</div>${chestHtml}</div></div>`;
   }
   function questsPage() {
     const T1 = DG('trial'), q = [{ done: !!quests.conquer, name: `Conquer the ${T1.name}`, what: `Find the lost merchant on depth ${T1.bottom}, its bottom, and go through the portal he opens.`,
@@ -1732,10 +1761,12 @@
       const D = DG(d), bossT = B.monsters[D.boss.k], S = D.prize && B.schools[D.prize];
       for (const [dp, who] of Object.entries(D.captives || {})) if (who === 'smith') q.push({ done: rescued('smith'), name: 'Free the Blacksmith', what: `The ${D.name} hold him on depth ${dp}, forging their blades. Reach him.`,
         reward: `Five more heirloom places, bought with experience (${B.items.heirloom.smith.join(', ')}), and his forge in town: reforge an affix of a rare or an epic, and break epics into the ingots it takes.` });
-      const he = D.boss.k === 'rimeQueen' ? 'she' : 'he', El = D.bossDrop && B.schools[D.bossDrop].name.toLowerCase();
-      q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.throws ? `${he[0].toUpperCase() + he.slice(1)} hurls fire as far as ${bossT.throws} tiles, so running won't help: use walls; ` : bossT.leap ? `${he[0].toUpperCase() + he.slice(1)} leaps to you from ${bossT.leap.range} tiles away and strikes as he lands, so distance won't help for long; ` : bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${he} does not wait alone.`,
+      else if (who === 'miner') q.push({ done: rescued('miner'), name: 'Find the lost miner', what: `The smith knew a crew who never came up from the ${D.name}. One of them left a light on depth ${dp}.`,
+        reward: `Bigger packs for every hero of your line: ${B.items.bag + B.items.sack} places in the bag, not ${B.items.bag}.` });
+      const he = bossT.they || 'he', El = D.bossDrop && B.schools[D.bossDrop].name.toLowerCase();
+      q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.throws ? `${he[0].toUpperCase() + he.slice(1)} hurls fire as far as ${bossT.throws} tiles, so running won't help: use walls; ` : bossT.dives ? `${he[0].toUpperCase() + he.slice(1)} spends half the fight under the floor, where nothing reaches ${he === 'it' ? 'it' : 'them'}, and comes up under you: strike while you can, and get off cracked ground; ` : bossT.leap ? `${he[0].toUpperCase() + he.slice(1)} leaps to you from ${bossT.leap.range} tiles away and strikes as he lands, so distance won't help for long; ` : bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${he} does not wait alone.`,
         reward: D.prize ? `${S ? S.book : 'A book'}: a taboo school, sold nowhere. The way out opens where he falls.` : D.frees === 'loremaster' ? 'The Loremaster, freed: books, and what your line was never told. The way out opens where he falls.'
-          : D.bossDrop ? `Every time ${he} falls, a piece against the ${El}: ${El} resistance on a rare, or ${El} Pierce on an epic. The way out opens where ${he} falls.` : `The way out opens where ${he} falls.` });
+          : D.bossDrop ? `Every time ${he} falls, a piece against the ${El}: ${El} resistance on a rare, or ${El} Pierce on an epic. The way out opens where ${he} falls.` : d === 'mines' ? `${B.items.heirloom.mines.length} more heirloom places, bought with experience (${B.items.heirloom.mines.join(', ')}). ${D.bossIngots} ingots every time ${he} falls. The way out opens where ${he} falls.` : `The way out opens where ${he} falls.` });
     }
     if (pack) {
       const T = B.monsters[pack.killer], P = pack;

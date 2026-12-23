@@ -1,5 +1,25 @@
 # Descendant: what changed
 
+## 1.6 (23 December)
+
+**A new dungeon: the Upper Mines**
+- The Blacksmith's old iron workings, depths 35 to 50. He sends you once he
+  is free and the Warrens are cleared. Go there or to the valley first.
+- **Walls don't hold there.** Kobolds dig through rock to get behind you,
+  and sappers' kegs blow it open. Step away when a keg lands beside you.
+- Nothing in it is fire, cold or storm: wear armour. **Rust mites** eat it
+  while they bite, and it comes back once nothing is after you.
+- Foremen who drive the kobolds faster, trolls that heal unless they burn,
+  and a worm that comes at you from under the floor.
+- The **Undermaw** at the bottom spends almost half the fight underground,
+  where you can't touch it. Get off the ground when it cracks.
+
+**What it gives your line**
+- **A bigger bag**: 30 places, up from 20, from a lost miner on depth 40.
+- **Five more heirloom places** for sale once the Undermaw is dead.
+- **Ingots** without breaking an epic: from veins of ore in the walls, and
+  5 every time the Undermaw dies. Mining is loud.
+
 ## 1.5 (22 December)
 
 **A new dungeon: the Thunder Cliffs**

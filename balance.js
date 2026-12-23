@@ -4,7 +4,7 @@
   const BAL = {
     // The version players quote in a report: the CHANGELOG's heading for it.
     // Shown on the sheet's menu and written into exported saves.
-    version: '1.5',
+    version: '1.6',
 
     // A dungeon level: rooms joined by corridors, on a grid this size. It is
     // also the size of the view: a dungeon with a bigger `level` of its own
@@ -112,7 +112,7 @@
     //   weights: [up to depth, kinds by weight], the last repeating below.
     //   blurb, done: the Dungeons page's copy, before and after conquest.
     dungeons: {
-      order: ['trial', 'abyss', 'warrens', 'vale', 'cinder', 'cliffs'],
+      order: ['trial', 'abyss', 'warrens', 'vale', 'cinder', 'cliffs', 'mines'],
       trial: {
         name: 'Trial of Beginners', theme: 'mixed', top: 1, bottom: 5, merchant: [3], waypoints: [], end: 'captive', itemsPerFloor: 1, elites: false,
         blurb: 'Where new adventurers learn what their spells are for. They say a merchant went down to trade and never came back up.',
@@ -260,6 +260,35 @@
           [45, { sparkBat: 1.4, conduit: 1.5, stormElemental: 1.7, galeWitch: 1.4, galvanicGolem: 0.7, cliffGiant: 0.6, stormWhelp: 0.5 }],
         ],
         boss: { k: 'tempest', escort: 'sparkBat', n: [3, 4] }, bossDrop: 'storm',
+      },
+      // The first of the Mines (Tom, 2026-12-22: go wide before going deep;
+      // the first layer of each of the three paths before the second of
+      // any). The Blacksmith's path, beside the Valley: the same gate, but
+      // 16 levels to its 11. Name a working one. Its question: what do you
+      // do when walls don't hold? A corridor or a corner is the answer to
+      // nearly everything before it; here things dig, blast the rock open,
+      // and go under it. No element at all, so armour is what counts and
+      // resistance does nothing. The roster is the Vale's in sum
+      // (tests/tmines.js). Heavy armour is held to a fifth or so of the
+      // health there, or arcane and the staff would have no business in it.
+      // veins: the chance of an ore vein on a level (see `vein` below).
+      // Lower (50-65) and Deep Mines to follow; signature reforging and a
+      // second reforge are theirs.
+      mines: {
+        name: 'Upper Mines', theme: 'kobolds and what they woke', top: 35, bottom: 50, after: 'warrens', giver: 'smith', merchant: [], waypoints: [40, 45], itemsPerFloor: 3,
+        captives: { 40: 'miner' }, veins: 0.5, bossIngots: 5,
+        blurb: 'The town\'s old iron workings, shut since the kobolds broke in from below. They dig where they like, and the walls are not to be trusted.',
+        quest: 'The Blacksmith: "Best iron I ever worked came out of those mines. Then the kobolds dug too deep and something started digging back. Clear it out and I will build you a chest worth filling."',
+        done: 'The Undermaw is dead, and the iron is coming up again.',
+        level: { w: 88, h: 56, rooms: [16, 22], roomW: [6, 14], roomH: [4, 9], monsters: 2.5 },
+        // Kobolds, sappers, mites, foremen and husks from the door; trolls
+        // from 40, the rock worm (the Undermaw's rehearsal) from 45.
+        weights: [
+          [39, { kobold: 2.3, sapper: 1.5, rustMite: 1.5, foreman: 1, ironHusk: 0.8 }],
+          [44, { kobold: 2.1, sapper: 1.5, rustMite: 1.5, foreman: 1, ironHusk: 1, caveTroll: 0.7 }],
+          [50, { kobold: 1.9, sapper: 1.5, rustMite: 1.5, foreman: 1.2, ironHusk: 1.1, caveTroll: 0.8, rockWorm: 0.6 }],
+        ],
+        boss: { k: 'undermaw', escort: 'kobold', n: [3, 4] },
       },
     },
 
@@ -524,6 +553,9 @@
       valueGrow: 0.08, sell: 0.25,
       // 20 since the menu pass gave items a page of their own (was 12).
       bag: 20,
+      // The miner freed on the Mines' depth 40 sews the line bigger packs:
+      // this many places more, for every hero after (rules.js bagMax).
+      sack: 10,
       // What death keeps (test 13, Tom 2026-12-14). The fallen's pack: the
       // one best item of `min` rarity or better that is not an heirloom
       // (rarity, then depth found, then worth), and `gold` of the gold; no
@@ -546,7 +578,11 @@
       // smith: the places the freed Blacksmith opens (Tom, 2026-12-16:
       // "he allows us to expand our heirloom chest, which opens up 5 more
       // slots"), bought on after the first five, at ten times their price.
-      heirloom: { prices: [150, 300, 600, 600], smith: [1500, 3000, 6000, 6000, 6000] },
+      // mines: five more, once the Upper Mines are cleared (Tom, 2026-12-22:
+      // "we may wear 9 pieces, but having off-spec items is desirable").
+      // Together about one clear of the Mines' experience (~74,000), as the
+      // smith's five are of the Warrens'.
+      heirloom: { prices: [150, 300, 600, 600], smith: [1500, 3000, 6000, 6000, 6000], mines: [7500, 12500, 18000, 18000, 18000] },
       // The smith's forge (Tom, 2026-12-16: "I like the forge concept,
       // especially reforging or raising item's levels"). Placeholders, to be
       // felt in play.
@@ -1364,6 +1400,20 @@
     // 0 / 50 / 75% resistance; cold 76 / 51 / 39, fire with its burn
     // 106 / 66 / 46. The old draft ignored armour altogether, from before
     // hits were split: that would be 100 / 75 / 63.
+    // Digging (the Upper Mines, 2026-12-22). A digger goes through the rock
+    // when the walk to you is over `detour` times the straight line (and
+    // `spare` steps more), within `reach` tiles; or when its own kind are
+    // in the way, as in a corridor held against them. A rock tile takes one
+    // action to dig and one to enter. Only one of those within `apart` tiles
+    // digs at a time: the rest walk, so a tunnel is the back door to your
+    // corridor and not the end of corridors.
+    dig: { detour: 2, spare: 2, reach: 12, apart: 8 },
+    // An ore vein: `blows` turns of digging for `ingots`, and the first
+    // blow wakes every sleeper within `noise`. It glints: seen in the dark
+    // along a clear line within `glint` tiles. Five rooms in six are dark
+    // down there, and by torchlight alone a vein was in view from a sixth
+    // of its own room: most would have been walked past.
+    vein: { blows: 4, ingots: 1, noise: 10, glint: 8 },
     elements: { own: 0.5, split: 0.5, types: ['fire', 'cold', 'storm'], sear: { share: 0.3, turns: 3 }, bare: { storm: 0.5 } },
     // The bestiary (2026-12-22): kills of a kind before its page is whole.
     // Few, and nothing is paid for them: it is there to be read, and a
@@ -1481,7 +1531,7 @@
       // schools she does not resist, 30 for cold). Her aura chills you
       // within `aura.radius` (she must see you): half speed, so the fight
       // is held at range, which cold does with Ice Blocks (Tom).
-      rimeQueen: { name: 'Rime Queen', ch: 'Q', color: '#e0f8ff', hp: 938, dmg: 33, speed: 0.75, detect: 6, ai: 'melee', xp: 280, gold: 158, family: 'elemental', living: false, heavy: true, boss: true, armour: 0.2, element: 'cold', aura: { radius: 3, chill: 2 } },
+      rimeQueen: { name: 'Rime Queen', ch: 'Q', color: '#e0f8ff', hp: 938, dmg: 33, speed: 0.75, detect: 6, ai: 'melee', xp: 280, gold: 158, family: 'elemental', living: false, heavy: true, boss: true, they: 'she', armour: 0.2, element: 'cold', aura: { radius: 3, chill: 2 } },
       // ---- the Cinder Fields (2026-12-22): the Vale's sizes, all fire but
       // the obsidian brute. `sears`: its hits burn you (elements.sear). ----
       cinderHound: { name: 'Cinder hound', ch: 'j', color: '#ff9a50', hp: 49, dmg: 5, speed: 2, detect: 6, ai: 'melee', xp: 11, gold: 5, family: 'hound', living: true, pack: [3, 4], element: 'fire', sears: true },
@@ -1565,6 +1615,47 @@
       // 149): he acts every turn where they act three in four, his always
       // finds you, and half your armour does nothing.
       tempest: { name: 'Tempest', ch: 'T', color: '#d8d0ff', hp: 938, dmg: 17.7, speed: 1, detect: 6, ai: 'melee', xp: 280, gold: 158, family: 'elemental', living: false, heavy: true, boss: true, armour: 0.2, element: 'storm', glows: true, leap: { range: 8, every: 3, strikes: true }, plants: { k: 'conduit', every: 5, max: 2 } },
+      // ---- the Upper Mines (2026-12-22): the Vale's sizes, no element
+      // anywhere. ----
+      // The kobold digger: the jackal's body and pace, and rock does not
+      // stop it (`digs`, see dig above).
+      kobold: { name: 'Kobold digger', ch: 'k', color: '#d8a070', hp: 49, dmg: 5, speed: 2, detect: 6, ai: 'melee', xp: 11, gold: 5, family: 'kobold', living: true, pack: [3, 4], digs: true },
+      // The sapper lobs a keg every `keg.every` actions: at the tile beside
+      // you on its own side, so one step away is always enough, and it goes
+      // off a turn later. `x` its hit on you, `share` of the sapper's own
+      // health on every monster in it, and rock in it is gone. Between
+      // kegs, a sling.
+      sapper: { name: 'Kobold sapper', ch: 'p', color: '#f0b040', hp: 46, dmg: 5, speed: 1, detect: 7, ai: 'ranged', range: 6, xp: 16, gold: 12, family: 'kobold', living: true, keg: { every: 3, radius: 1, x: 2, share: 0.5, fuse: 1 } },
+      // The rust mite: each bite that lands eats `rusts.per` of your armour,
+      // `rusts.max` at most, and it comes back at the same rate a turn once
+      // nothing is after you. In a dungeon with nothing but physical hits,
+      // that is every other monster's damage going up.
+      rustMite: { name: 'Rust mite', ch: 'x', color: '#d06838', hp: 80, dmg: 6, speed: 1.5, detect: 5, ai: 'melee', xp: 25, gold: 16, family: 'beetle', living: true, rusts: { per: 0.05, max: 0.5 } },
+      // The foreman hangs back and shouts: kobolds within `drives.radius`
+      // of him act `drives.x` as fast. The one to kill first.
+      foreman: { name: 'Kobold foreman', ch: 'f', color: '#ff9070', hp: 60, dmg: 5, speed: 1, detect: 6, ai: 'ranged', range: 5, xp: 21, gold: 14, family: 'kobold', living: true, drives: { radius: 5, x: 1.5 } },
+      // The iron husk: what the miners left standing. Heavy, and the most
+      // armour of anything ordinary: Shadow, or an element.
+      ironHusk: { name: 'Iron husk', ch: 'H', color: '#a0a8b8', hp: 130, dmg: 11, speed: 0.75, detect: 4, ai: 'melee', xp: 38, gold: 22, family: 'construct', living: false, heavy: true, drop: 0.3, armour: 0.4 },
+      // The cave troll heals `mends` of its health a turn unless it burns:
+      // hit, hide and hit again gets you nowhere.
+      caveTroll: { name: 'Cave troll', ch: 'T', color: '#90c080', hp: 230, dmg: 15, speed: 0.75, detect: 5, ai: 'melee', xp: 80, gold: 44, family: 'troll', living: true, heavy: true, drop: 0.5, mends: 0.05 },
+      // The rock worm: goes under as the Undermaw does, for less. It comes
+      // for you underground, so it starts by going under.
+      rockWorm: { name: 'Rock worm', ch: 'W', color: '#c8a088', hp: 260, dmg: 14, speed: 0.75, detect: 5, ai: 'melee', xp: 88, gold: 50, family: 'worm', living: true, heavy: true, drop: 0.5, armour: 0.25, dives: { up: 5, under: 2, warn: 2, radius: 1, x: 1 } },
+      // The Undermaw: the boss who is not always there. `dives.up` turns in
+      // the open, then `dives.under` underground, where nothing reaches it
+      // but the burns it took down with it. `dives.warn` turns before it
+      // comes up, the ground it will break is marked, `radius` round where
+      // you stood: `x` its bite to whoever is still there. So it asks for
+      // your best attacks in the open and your feet when it is not.
+      // As quick as you (it was drafted at 0.75): fought out under the real
+      // rules, a slower one never bit a caster who only walked backwards,
+      // 58 turns and not a scratch. At 1 the same walk wins nothing. The
+      // average hero with no potions: a caster who steps off the cracks wins
+      // every time, one who stands on them one time in seven at best;
+      // Shadow about half, before Hamstring, and few with the kobolds alive.
+      undermaw: { name: 'Undermaw', ch: 'U', color: '#e8a890', hp: 900, dmg: 28, speed: 1, detect: 6, ai: 'melee', xp: 320, gold: 180, family: 'worm', living: true, heavy: true, boss: true, armour: 0.2, they: 'it', dives: { up: 4, under: 3, warn: 2, radius: 1, x: 1.5 } },
       magister: { name: 'Hollow Magister', ch: 'Ω', color: '#c890ff', hp: 560, dmg: 28, speed: 0.75, detect: 6, ai: 'melee', xp: 80, gold: 60, family: 'undead', living: false, heavy: true, boss: true, armour: 0.3 },
     },
   };
