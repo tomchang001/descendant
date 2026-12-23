@@ -4,7 +4,7 @@
   const BAL = {
     // The version players quote in a report: the CHANGELOG's heading for it.
     // Shown on the sheet's menu and written into exported saves.
-    version: '1.6',
+    version: '1.7',
 
     // A dungeon level: rooms joined by corridors, on a grid this size. It is
     // also the size of the view: a dungeon with a bigger `level` of its own
@@ -111,10 +111,29 @@
     //     floor, not a safe room (Tom).
     //   weights: [up to depth, kinds by weight], the last repeating below.
     //   blurb, done: the Dungeons page's copy, before and after conquest.
+    // The dungeons not built yet, shown on the Dungeons page under "Still
+    // to come" (Tom, 2026-12-23: "put placeholders for them on the dungeon
+    // menu"), once the paths they continue are open: the first of those
+    // opens with the Warrens' fall, and before it a new line has enough to
+    // read. A list of its own and never in `dungeons`, so that no save,
+    // entry, quest or bestiary page can reach one. No rewards are named:
+    // this is what players are promised, and those may still change.
+    // Building one: write it in `dungeons` under the same key and take it
+    // out of here (tests/tahead.js fails until both are done). `after`:
+    // what comes before it, in words; the last has no name on purpose.
+    ahead: [
+      { k: 'eastWing', name: 'Iron Prison: East Wing', top: 35, bottom: 50, after: 'beside the valley and the Mines', blurb: 'Rooms inside rooms, built to keep things in. Most of them still do.' },
+      { k: 'throne', name: 'Elemental Throne', top: 45, bottom: 60, after: 'after all three ends of the valley', blurb: 'Frost, fire and storm all answer to someone. This is where they sit.' },
+      { k: 'lowerMines', name: 'Lower Mines', top: 50, bottom: 65, after: 'after the Upper Mines', blurb: 'The miners stopped digging here. So did the kobolds, and they will not say why.' },
+      { k: 'westWing', name: 'Iron Prison: West Wing', top: 50, bottom: 65, after: 'after the East Wing', blurb: 'For the prisoners who fought back.' },
+      { k: 'deepMines', name: 'Deep Mines', top: 65, bottom: 80, after: 'after the Lower Mines', blurb: 'Nobody dug this part.' },
+      { k: 'wardensWing', name: 'Iron Prison: Warden\'s Wing', top: 65, bottom: 80, after: 'after the West Wing', blurb: 'The prison closed long ago. The Warden was not told.' },
+      { k: 'last', name: '???', top: 80, bottom: 100, after: 'where every path ends', blurb: 'Nobody has come back to give it a name.' },
+    ],
     dungeons: {
       order: ['trial', 'abyss', 'warrens', 'vale', 'cinder', 'cliffs', 'mines'],
       trial: {
-        name: 'Trial of Beginners', theme: 'mixed', top: 1, bottom: 5, merchant: [3], waypoints: [], end: 'captive', itemsPerFloor: 1, elites: false,
+        name: 'Trial of Beginners', theme: 'mixed', top: 1, bottom: 5, merchant: [3], waypoints: [], end: 'captive', itemsPerFloor: 1, elites: false, shrines: false,
         blurb: 'Where new adventurers learn what their spells are for. They say a merchant went down to trade and never came back up.',
         done: 'The merchant you freed keeps shop in town.',
         // Test 10: one new kind a depth, each asking for a different spell.
@@ -133,6 +152,10 @@
       },
       abyss: {
         name: 'Cave of Abyss', theme: 'undead', top: 5, bottom: 15, merchant: [], waypoints: [10], itemsPerFloor: 1.5,
+        // The styles of its floors (see `layouts` below). The web is what
+        // is left once a dungeon's own are taken out, never none: if every
+        // floor were a cave, a cave would be nothing by the third.
+        layouts: { web: 40, caves: 60 },
         blurb: 'Dark mages hid here once. What they left behind still walks, and the air below is wrong. They say the last of them never came out, and neither did his book.',
         done: 'The Hollow Magister is dust. You found his book.',
         // Wardens and archers first; ghoul packs from 5, wraiths from 8,
@@ -164,6 +187,8 @@
       // are where a hero geared like his nearly dies, or does.
       warrens: {
         name: 'Goblin Warrens', theme: 'goblins and orcs', top: 15, bottom: 35, after: 'abyss', merchant: [], waypoints: [20, 25, 30], itemsPerFloor: 3,
+        layouts: { web: 35, caves: 15, round: 50 }, // goblins live in huts
+        field: { tree: '#5f9a58', ground: ['#1f2821', '#222c24'] },
         captives: { 25: 'smith' }, frees: 'loremaster',
         blurb: 'Goblins dug in under the hills, and an orc warlord came to rule them. They took the town\'s smith to forge for them, and the old Loremaster for what he knows.',
         done: 'The warlord is dead. The Loremaster walks home with you.',
@@ -199,6 +224,8 @@
       // the drops are semi-random").
       vale: {
         name: 'Frozen Vale', theme: 'ice', top: 35, bottom: 45, after: 'warrens', giver: 'loremaster', merchant: [], waypoints: [40], itemsPerFloor: 3,
+        layouts: { web: 30, caves: 50, villages: 20 },
+        field: { tree: '#9fc4c0', ground: ['#262c36', '#2a303b'] },
         blurb: 'The valley the Loremaster calls the elements\' cradle: its cold end has frozen hard, and what lives in it is made of the cold.',
         quest: 'The Loremaster: "Something has woken in the valley\'s cold end, and the cold answers it. Go and see, and be ready: nothing there minds the frost."',
         done: 'The Rime Queen is broken. The cold end of the valley is only cold again.',
@@ -224,6 +251,8 @@
       // boss who throws. Escort: flame wisps, whose bursts hurt him too.
       cinder: {
         name: 'Cinder Fields', theme: 'fire', top: 35, bottom: 45, after: 'warrens', giver: 'loremaster', merchant: [], waypoints: [40], itemsPerFloor: 3,
+        layouts: { web: 25, caves: 25, villages: 50 }, // they are fields
+        field: { tree: '#a0613c', ground: ['#2a201d', '#2e2420'] },
         blurb: 'The valley\'s other end, where the ground never stopped burning. What walks on it leaves it alight.',
         quest: 'The Loremaster: "The valley\'s far end burns, and something there calls itself a king. You cannot run from him as you ran from the others. Take something for the fire."',
         done: 'The Cinder King is out. The fields still smoke, but nothing feeds them now.',
@@ -248,6 +277,7 @@
       // outrange every spell, before he has done anything.
       cliffs: {
         name: 'Thunder Cliffs', theme: 'storm', top: 35, bottom: 45, after: 'warrens', giver: 'loremaster', merchant: [], waypoints: [40], itemsPerFloor: 3,
+        layouts: { web: 60, caves: 40 }, // no open ground: a conduit strikes whatever it sees
         blurb: 'The valley\'s walls, where the storm has stood for years without moving on. It has got into the rock, and into what lives there.',
         quest: 'The Loremaster: "The storm on the cliffs does not drift, because something holds it there. Your armour will not save you from lightning, and you will not keep it at arm\'s length."',
         done: 'The Tempest is spent. Over the cliffs, for the first time in years, the sky is moving.',
@@ -276,6 +306,7 @@
       // second reforge are theirs.
       mines: {
         name: 'Upper Mines', theme: 'kobolds and what they woke', top: 35, bottom: 50, after: 'warrens', giver: 'smith', merchant: [], waypoints: [40, 45], itemsPerFloor: 3,
+        layouts: { web: 75, caves: 25 }, // diggers need walls to dig through
         captives: { 40: 'miner' }, veins: 0.5, bossIngots: 5,
         blurb: 'The town\'s old iron workings, shut since the kobolds broke in from below. They dig where they like, and the walls are not to be trusted.',
         quest: 'The Blacksmith: "Best iron I ever worked came out of those mines. Then the kobolds dug too deep and something started digging back. Clear it out and I will build you a chest worth filling."',
@@ -648,7 +679,49 @@
     // infravision); the torch lights `torch` tiles. A lit room is seen
     // whole, from anywhere you can see into it. Rooms are lit less often
     // the deeper you go: litFall less chance a level, never below litMin.
-    sight: { infra: 1, torch: 3, lit: 0.9, litFall: 0.12, litMin: 0.15 },
+    // rest: a sleeping monster further off than this does not stop a rest.
+    sight: { infra: 1, torch: 3, lit: 0.9, litFall: 0.12, litMin: 0.15, rest: 10 },
+
+    // How floors are laid out (Tom, 2026-12-23: a new map "changes a lot
+    // without changing the numbers in a fight"). Each dungeon's `layouts`
+    // weighs the styles; none named is a web. rules.js FLOORS makes them.
+    //   far: the way down is in a room at least this share of the longest
+    //     walk from the arrival.
+    //   web.loops: extra hallways, as a share of the rooms.
+    //   caves.rock: how much starts as rock, passes: the times it is
+    //     smoothed, least: the floor it must leave, as a share of the map.
+    //     box: how far apart its chambers are, and the ground each places
+    //     things in. berth: no monster starts nearer. No light in one, ever:
+    //     half the chambers were lit for a day, and it was no cave (Tom).
+    layouts: { far: 0.7, web: { loops: 0.2 }, caves: { rock: 0.44, passes: 5, least: 0.3, box: 9, berth: 6 },
+      // villages (and `round`, the same with round halls): halls, how many;
+      // hallW, hallH, round: their inside, a round one's by its height;
+      // apart: open ground between two; doors each; rocks: boulders and
+      // stands of trees (`trees` the share), cover for a fight in the open.
+      // perHall: monsters in the biggest hall, smaller ones by floor;
+      // outside: the share in camps, which hold a pack or perCamp each, up
+      // to `camps` of them. far: as above. berth: no monster starts nearer.
+      villages: { halls: [6, 8], hallW: [8, 14], hallH: [5, 9], round: [7, 11], apart: 6, doors: [1, 2], rocks: [26, 36], trees: 0.65, perHall: 12, outside: 0.2, perCamp: 4, camps: 16, far: 0.5, berth: 9 },
+    },
+
+    // Shrines (Tom, 2026-12-23: "SOMETHING ELSE to find in the dungeon").
+    // On `chance` of the floors (none in a dungeon with shrines: false),
+    // in a side room: `offers` boons drawn when the floor is made, or the
+    // way home. One choice, one use. A boon lasts `floors` floors, the one
+    // it is taken on included: floors and not turns, or finding one would
+    // start a clock and hurry a player who came to look around.
+    // The rule for a new one (Tom, taking out +50% experience): a boon
+    // changes how a floor is cleared, never what it pays.
+    shrine: {
+      chance: 0.5, offers: 2, floors: 2,
+      boons: {
+        swift: { name: 'Swiftness', color: '#9af0c0', speed: 0.2, note: 'you act 20% faster' },
+        might: { name: 'Might', color: '#ffa070', x: 0.2, note: 'everything you do hits 20% harder' },
+        stone: { name: 'Stoneskin', color: '#c8c0b0', cut: 0.2, note: 'you take 20% less damage' },
+        focus: { name: 'Focus', color: '#8fb4ff', save: 0.25, note: 'spells and skills cost 25% less mana' },
+        sight: { name: 'Sight', color: '#ffe08a', light: 3, note: 'you see 3 tiles further, and the next floor comes already mapped' },
+      },
+    },
 
     // Who lives on a level. count = base + per x depth (a pack counts as
     // packSlots of it). Every monster's health and damage grow by

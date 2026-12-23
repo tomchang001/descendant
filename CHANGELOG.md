@@ -1,5 +1,36 @@
 # Descendant: what changed
 
+## 1.7 (23 December)
+
+**Floors you can't guess**
+- The way down used to be to the right, on every floor there was. Now you
+  arrive anywhere, hallways join whatever is near, and the stairs could be
+  in any direction. They are fewer steps away, if you know where to look.
+- **Caves.** Past the Trial of Beginners, some floors have no rooms and no
+  doorways at all. Most of the Cave of Abyss is one now, and half the Frozen
+  Vale. Nothing lights a cave but you. Bosses still wait in a room.
+- **Villages.** Half the Goblin Warrens is round huts on open ground, with
+  trees and boulders between them. The Cinder Fields and the Frozen Vale
+  have halls of their own. It is all in the light, so you can see who is
+  asleep out there, and the stairs down are always inside a hut.
+- Running goes round bumps and boulders there, and no longer stops at every
+  notch in a wall.
+- You can rest while something sleeps in plain sight, if it is more than
+  10 tiles away.
+
+**Shrines**
+- About half the floors past the Trial hide a shrine (**+**) in a side
+  room. Stand on it and press Enter: it offers two boons or the way home to
+  town, and you may take one.
+- **Swiftness**, **Might**, **Stoneskin**, **Focus** or **Sight**. A boon
+  lasts for that floor and the next, however long you take over them.
+- A shrine waits while you are on its floor, so you can save it for when
+  things go wrong.
+
+**The road ahead**
+- The Dungeons page now lists the dungeons still to come, with their depths
+  and what they follow. It appears once the Warrens are cleared.
+
 ## 1.6 (23 December)
 
 **A new dungeon: the Upper Mines**

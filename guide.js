@@ -45,7 +45,7 @@
         [kb('F'), 'Cast the last spell again. A click on the map casts it there'],
         [kb('Space'), 'Wait one turn'],
         [kb('X'), 'Rest'],
-        [kb('Enter'), 'Use what you stand on: stairs, a portal, a waystone'],
+        [kb('Enter'), 'Use what you stand on: stairs, a portal, a waystone, a shrine'],
         [kb(...['heal', 'mana', 'map'].map((k) => W[k].key.toUpperCase())), 'Drink a healing potion, drink a mana potion, read a scroll of mapping'],
         [kb('I'), 'Your character sheet. The number keys turn its pages'],
         [kb('Esc'), 'Close what is open, or open this guide'],
@@ -106,7 +106,11 @@
       first: 'Put a ★ on your best item before you go back down.',
       more: () => `<h3>Getting back to town</h3>${ul(
         `<b>Waystones</b> (${col('#5ce0d0', '*')}) stand on some levels. Touch one and your whole line can start from it. ${kb('Enter')} on it takes you to town.`,
-        'The stairs up from a dungeon\'s top level lead to town too, and so does the portal at its bottom.')}<h3>Heirlooms</h3>${ul(
+        'The stairs up from a dungeon\'s top level lead to town too, and so does the portal at its bottom.')}<h3>Shrines</h3>${ul(
+        `About half the floors past the ${B.dungeons.trial.name} hide a <b>shrine</b> (${col('#ffc8f4', '+')}), in a side room. Stand on it and press ${kb('Enter')}: it offers two boons or the way home, and you may take one.`,
+        'A boon lasts for that floor and the next, however long you take. You can carry more than one kind. Going to town ends them.',
+        `The boons: ${Object.values(B.shrine.boons).map((b) => `<b>${b.name}</b> (${b.note})`).join('; ')}.`,
+        'It waits for as long as you are on its floor, so you can save it for when things go wrong.')}<h3>Heirlooms</h3>${ul(
         'When a hero dies or retires, their heirlooms go to the chest on the Items page.',
         'They stay there, safe, until you click one to send it down with the next hero. Each hero takes only the ones you clicked.')}`,
     },

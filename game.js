@@ -244,7 +244,9 @@
   // What a level says as you arrive: where you are, and what is on it.
   function arrival() {
     const D = DG(s.dungeon), bits = [`${D.name}, depth ${s.depth} (${D.top}–${D.bottom}).`];
-    if (!s.rooms.some((o) => o.lit)) bits.push('Every room here is dark.');
+    if (s.layout === 'caves') bits.push('No halls here, only caves, and no light but yours.');
+    else if (s.day) bits.push(`Open ground, and ${s.layout === 'round' ? 'huts' : 'halls'} standing on it.`);
+    else if (!s.rooms.some((o) => o.lit)) bits.push('Every room here is dark.');
     if (s.merchant) bits.push('A merchant keeps shop on this level.');
     if (s.waystone) bits.push('A waystone stands somewhere on this level.');
     if (s.captive && s.captive.who === 'smith') bits.push('Somewhere on this level, hammering: they keep the smith here.');
@@ -357,7 +359,7 @@
   // and the Cave of Abyss opens.
   function toTown(how) {
     const H = s.hero, D = R.heroD(H);
-    H.hp = D.hp; H.mp = D.mp; delete H.burn; delete H.rust; s.go = null; s.trading = false;
+    H.hp = D.hp; H.mp = D.mp; delete H.burn; delete H.rust; delete H.boons; s.go = null; s.trading = false;
     const first = how === 'portal' && s.dungeon === 'trial' && !quests.conquer;
     if (first) quests.conquer = true;
     camp = true; sheet = false; page = 'dungeons'; target = null;
@@ -609,6 +611,8 @@
     const x = GUIDE.open(deeds()).find((x) => x.card && !cards[x.k]);
     if (x) { card = x.k; modal = 'card'; }
   }
+  // A shrine's answer: a boon's key, or 'home'.
+  function takeBoon(v) { modal = null; act({ type: 'boon', v }); }
   function shutCard() { cards[card] = 1; card = null; modal = null; save(); }
   function openGuide(k) {
     if (page !== 'guide' && !camp) backTo = page;
@@ -619,10 +623,10 @@
   // The stairs: a new level, built fresh, carrying health, mana and the run.
   function travel() {
     if (s.go === 'portal' || s.go === 'town') return toTown(s.go);
-    const dir = s.go, depth = s.depth + (dir === 'down' ? 1 : -1);
+    const dir = s.go, depth = s.depth + (dir === 'down' ? 1 : -1), faded = R.fadeBoons(s.hero);
     s = R.newLevel(seed(), depth, mastery, s.hero, s.run, dir === 'down' ? 'up' : 'down', levelOpts(s.dungeon));
     target = null; fx = [];
-    say([{ t: 'muted', msg: arrival() }]);
+    say([{ t: 'muted', msg: arrival() }, ...faded]);
     packHere();
   }
   function say(ev) {
@@ -666,6 +670,7 @@
     }
     // Ore, and what a boss leaves: the line's at once, like experience.
     if (s.run.ingots) { ingots += s.run.ingots; s.run.ingots = 0; }
+    if (s.asks) { s.asks = false; if (s.shrine) modal = 'shrine'; }
     if (s.go) travel();
     // Auto-target (Tom: left hand on Tab and F, right on the mouse).
     if (target && (!s.mons.includes(target) || !knownMon(target))) target = null;
@@ -723,20 +728,20 @@
   // A sleeping one in sight does not stop it: running past is sneaking.
   function run(dx, dy) {
     if (R.inFight(s)) { say([{ t: 'warn', msg: 'Not while something is after you: one step at a time.' }]); draw(); return; }
-    const H = s.hero, snap = () => new Map(visible().map((m) => [m, m.x + ',' + m.y]));
-    const sides = () => [[-dy, dx], [dy, -dx]].map(([px, py]) => R.wall(s, H.x + px, H.y + py) ? '#' : '.').join('');
+    const H = s.hero, snap = () => R.runWatch(s), sides = () => R.runSides(s, dx, dy);
     let was = sides();
     for (let n = 0; n < 200 && !s.over; n++) {
-      const nx = H.x + dx, ny = H.y + dy;
-      if (R.wall(s, nx, ny) || R.monAt(s, nx, ny)) break;
+      const step = R.runStep(s, dx, dy);
+      if (!step) break;
+      const nx = H.x + step[0], ny = H.y + step[1];
       const before = snap(), hp = H.hp, depth = s.depth, gold = H.gold;
-      say(play({ type: 'move', dx, dy }));
+      say(play({ type: 'move', dx: step[0], dy: step[1] }));
       after();
       if (s.over || s.depth !== depth || H.hp < hp || H.x !== nx || H.y !== ny || H.gold !== gold) break;
       if ([...snap()].some(([m, p]) => before.get(m) !== p) || R.inFight(s)) break;
-      if ([s.stairs.up, s.stairs.down, s.portal].some((st) => st && st[0] === H.x && st[1] === H.y)) break;
+      if ([s.stairs.up, s.stairs.down, s.portal, s.shrine && [s.shrine.x, s.shrine.y]].some((st) => st && st[0] === H.x && st[1] === H.y)) break;
       const nowSides = sides();
-      if ([0, 1].some((i) => was[i] === '#' && nowSides[i] === '.')) break;
+      if (R.runOpens(s, was, nowSides)) break;
       if (modal) break;
       was = nowSides;
     }
@@ -790,6 +795,7 @@
     }
     // Enter closes a card, but not the Enter (or its repeat) that took you
     // down the stairs onto it.
+    if (modal === 'shrine' && /^Digit[1-9]$/.test(ev.code)) { const v = [...((s.shrine || {}).offer || []), 'home'][+ev.code.slice(5) - 1]; if (v) { ev.preventDefault(); takeBoon(v); } return; }
     if (modal === 'card' && k === 'Enter' && !ev.repeat) { ev.preventDefault(); shutCard(); draw(); return; }
     // The dive check came from Enter: Enter again goes anyway.
     if (modal === 'confirm' && asking === 'dive' && k === 'Enter') { ev.preventDefault(); modal = null; asking = null; goDown(...diveTo, true); return; }
@@ -898,6 +904,7 @@
       case 'readCard': { const at = card; shutCard(); openGuide(at); draw(); break; }
       case 'shutCard': shutCard(); draw(); break;
       case 'cancel': modal = null; asking = null; draw(); break;
+      case 'boon': takeBoon(v); break;
       case 'heir': heirToggle(v); break;
       case 'take': takeToggle(+v); break;
       case 'buyHeir': buyHeir(); break;
@@ -1051,17 +1058,24 @@
     cx.fillStyle = '#000'; cx.fillRect(0, 0, MW, MH);
     follow();
     cx.save(); cx.translate(-cam.x * T, -cam.y * T);
+    // A village's ground and trees, in its dungeon's colours. A tree is a
+    // wall to the rules; here it is a club on open ground.
+    const field = DG(s.dungeon).field || {}, trees = new Set(s.trees || []);
     for (let y = cam.y; y < Math.min(s.h, cam.y + B.level.h); y++) for (let x = cam.x; x < Math.min(s.w, cam.x + B.level.w); x++) {
       const i = y * s.w + x;
       if (!s.seen[i]) continue;
-      const vis = s.vis[i], ro = s.roomOf[i], lit = ro >= 0 && s.rooms[ro].lit;
+      const vis = s.vis[i], ro = s.roomOf[i], lit = ro >= 0 && s.rooms[ro].lit, grass = s.day && ro < 0 && field.ground;
       // A remembered wall is dimmer than one in sight, but not near black:
       // at #262935 it vanished on a dimmed screen (Tom, 2026-12-20), and
       // the walls are the map you navigate by.
-      cx.fillStyle = R.wall(s, x, y)
+      cx.fillStyle = R.wall(s, x, y) && !trees.has(i)
         ? (vis ? '#4a4f60' : '#3d4252')
-        : vis ? (lit ? ((x + y) % 2 ? '#2a2a26' : '#2d2d28') : ((x + y) % 2 ? '#22252e' : '#252832')) : '#14161c';
+        : vis ? (grass ? grass[(x + y) % 2] : lit ? ((x + y) % 2 ? '#2a2a26' : '#2d2d28') : ((x + y) % 2 ? '#22252e' : '#252832')) : '#14161c';
       cx.fillRect(x * T, y * T, T, T);
+      if (trees.has(i)) {
+        cx.globalAlpha = vis ? 1 : 0.45; cx.fillStyle = field.tree || '#5f9a58'; cx.font = '17px monospace'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+        cx.fillText('\u2663', C(x), C(y) + 1); cx.globalAlpha = 1;
+      }
     }
     // An ore vein, in the wall that holds it.
     for (const v of s.veins || []) {
@@ -1120,7 +1134,8 @@
       ...(s.merchant ? [[[s.merchant.x, s.merchant.y], 'M', '#7ce0a0', '#3e7050']] : []),
       // Test 14: the captive merchant, and the waystone.
       ...(s.captive && s.captive.who === 'miner' ? [[[s.captive.x, s.captive.y], 'N', '#ffd890', '#80704a']] : s.captive ? [[[s.captive.x, s.captive.y], s.captive.who === 'smith' ? 'F' : 'M', s.captive.who === 'smith' ? '#ffb060' : '#7ce0a0', s.captive.who === 'smith' ? '#80583a' : '#3e7050']] : []),
-      ...(s.waystone ? [[s.waystone, '*', '#5ce0d0', '#2e7068']] : [])];
+      ...(s.waystone ? [[s.waystone, '*', '#5ce0d0', '#2e7068']] : []),
+      ...(s.shrine ? [[[s.shrine.x, s.shrine.y], '+', '#ffc8f4', '#80647c']] : [])];
     for (const [st, ch, on, off, always] of marks) {
       if (!st || (!always && !s.seen[st[1] * s.w + st[0]])) continue;
       cx.fillStyle = s.vis[st[1] * s.w + st[0]] ? on : off; cx.font = 'bold 17px monospace';
@@ -1328,7 +1343,7 @@
     // the hit): Fire Heart was missing, so a fire card under it read 8%
     // low (Tom, 2026-12-19: "Does my fire damage get reflected on the
     // spell details when Fire Heart is active?").
-    const heat = R.heatOf(s.hero, S.school), gearX = K[S.school + 'X'] || 0, X = (D.spellX + gearX) * R.auraX(s.hero) * heat;
+    const heat = R.heatOf(s.hero, S.school), gearX = K[S.school + 'X'] || 0, X = R.spellMult(s.hero, S.school) * heat;
     // Martial skills: a share of the weapon's damage, as it lands.
     const val = (a, p = R.spell(mastery, k)) => a === 'power' && S.martial ? `${Math.round(p.power * 100)}% weapon, ${Math.max(1, Math.round(D.melee * p.power * (1 - p.spread)))}–${Math.round(D.melee * p.power * (1 + p.spread))}`
       : a === 'power' ? `${Math.round((p.power - p.spread) * X)}–${Math.round((p.power + p.spread) * X)}${p.shards ? ' a shard' : p.travel === 'cloud' ? ' a strike' : ''}`
@@ -1398,6 +1413,8 @@
       ${n > 0 && !camp ? `<button data-do="sheet" data-v="stats" class="badge">${n} to place (I)</button>` : ''}<button data-do="help" class="icon" title="Help (Esc)">?</button>`;
     // Top right: what is running on you, with moves left.
     const bf = H.buffs || {}, on = [];
+    // A shrine's boons first: they outlast everything else here.
+    for (const [k, n] of Object.entries((!camp && H.boons) || {})) on.push(`<div style="color:${B.shrine.boons[k].color}" title="${B.shrine.boons[k].note}">${B.shrine.boons[k].name} · <b>this floor${n > 1 ? ` and ${n === 2 ? 'the next' : `${n - 1} more`}` : ''}</b></div>`);
     if (bf.sense) on.push(`<div style="color:${B.spells.sense.color}">Sensing ${bf.sense.radius} · <b>${bf.sense.left}</b></div>`);
     if (bf.light) on.push(`<div style="color:${B.spells.ember.color}">Ember light +${bf.light.plus} · <b>${bf.light.left}</b></div>`);
     if (bf.stalk) on.push(`<div style="color:${B.spells.stalk.color}">Stalking: notice −${bf.stalk.cut}, dodge +${Math.round(bf.stalk.dodge * 100)}% · <b>${bf.stalk.left}</b></div>`);
@@ -1504,6 +1521,7 @@
     if (modal === 'pick') $('modal').view = pickHtml();
     if (modal === 'confirm') $('modal').view = confirmHtml();
     if (modal === 'save') $('modal').view = saveHtml();
+    if (modal === 'shrine') $('modal').view = shrineHtml();
 
     // The log: redrawn only when something was said; pinned to the newest
     // line unless scrolled up.
@@ -1643,9 +1661,9 @@
     for (const c of shown) {
       // What a cast of this school multiplies by now: Mana Aura and Fire
       // Heart while they last, as on the spell cards.
-      const ax = R.auraX(s.hero), heat = R.heatOf(s.hero, c), x = (D.spellX + (K[c + 'X'] || 0)) * ax * heat, S = B.schools[c];
+      const ax = R.auraX(s.hero), heat = R.heatOf(s.hero, c), x = R.spellMult(s.hero, c) * heat, S = B.schools[c];
       const extra = [K[c + 'Lv'] && `+${K[c + 'Lv']} mastery points`, K[c + 'Thrift'] && `${Math.round(K[c + 'Thrift'] * 100)}% cheaper`, K[c + 'Drain'] && `kills give back ${Math.round(K[c + 'Drain'] * 100)}% mana`, K[c + 'Pierce'] && `pierce ${Math.round(K[c + 'Pierce'] * 100)}%`].filter(Boolean);
-      out.push(row(`<span style="color:${S.color}">${S.name} damage</span>`, `x${per(x)}`, `Intelligence x${per(D.spellX)}${K[c + 'X'] ? ` + gear +${Math.round(K[c + 'X'] * 100)}%` : ''}${ax > 1 ? `, Mana Aura x${per(ax)}` : ''}${heat > 1 ? `, Fire Heart +${Math.round((heat - 1) * 100)}%` : ''}${extra.length ? ' · ' + extra.join(' · ') : ''}`));
+      out.push(row(`<span style="color:${S.color}">${S.name} damage</span>`, `x${per(x)}`, `Intelligence x${per(D.spellX)}${K[c + 'X'] ? ` + gear +${Math.round(K[c + 'X'] * 100)}%` : ''}${R.boonOf(s.hero, 'might') ? `, Might x${per(1 + B.shrine.boons.might.x)}` : ''}${ax > 1 ? `, Mana Aura x${per(ax)}` : ''}${heat > 1 ? `, Fire Heart +${Math.round((heat - 1) * 100)}%` : ''}${extra.length ? ' · ' + extra.join(' · ') : ''}`));
     }
     const asn = B.schools.order.find((c) => B.schools[c].martial && (schools.includes(c) || K[c + 'Lv'] || K[c + 'Pierce']));
     if (asn && (K[asn + 'Lv'] || K[asn + 'Pierce'])) out.push(row(`<span style="color:${B.schools[asn].color}">${B.schools[asn].name}</span>`, '', [K[asn + 'Lv'] && `+${K[asn + 'Lv']} mastery points`, K[asn + 'Pierce'] && `ignores ${Math.round(K[asn + 'Pierce'] * 100)}% more armour`].filter(Boolean).join(' · ')));
@@ -1791,8 +1809,12 @@
         <div class="small muted" style="margin-top:3px">Waystones on depth: ${ways}${D.merchant.length ? ` · merchant on depth ${D.merchant.join(', ')}` : ''}</div>
         <div class="tools">${camp ? '' : '<span class="muted small">Entries, from town:</span> '}${ents}</div></div>`;
     }).join('');
-    return `<div class="muted small" style="margin-bottom:8px">Depth makes every dungeon harder, and each new dungeon is harder than the last at the same depth. A waystone you touch stays an entry for your whole line.</div>${cards}`;
+    return `<div class="muted small" style="margin-bottom:8px">Depth makes every dungeon harder, and each new dungeon is harder than the last at the same depth. A waystone you touch stays an entry for your whole line.</div>${cards}${aheadList()}`;
   }
+  // The dungeons still to be built (balance.js `ahead`): dim, no entries.
+  const aheadList = () => !B.dungeons.order.some((d) => DG(d).after === 'warrens' && dungeonOpen(d)) ? '' : `<h3 style="margin:16px 0 4px">Still to come</h3>
+    <div class="muted small" style="margin-bottom:8px">Not built yet. These arrive in later versions, and may change on the way.</div>${B.ahead.map((D) => `<div class="card quest ahead"><b>${D.name}</b> <span class="muted small">depths ${D.top}–${D.bottom} · ${D.after}</span>
+        <div class="small">${D.blurb}</div></div>`).join('')}`;
   // The guide's page: the sections open to the line, one at a time.
   function guidePage() {
     const open = GUIDE.open(deeds()), book = guideAt === 'bestiary', x = book ? null : open.find((x) => x.k === guideAt) || open[0];
@@ -1835,6 +1857,13 @@
       ${I ? `<div class="t-bad" style="margin:8px 0 12px">${I.error}</div>` : ''}
       <button data-do="export">Export to a file</button> <button data-do="import">Import from a file…</button> <span style="float:right">${close}</span>
       <div class="row" style="margin-top:14px"><span class="muted small">Descendant ${B.version}</span><button data-do="forget" class="muted small">Forget everything…</button></div>`;
+  }
+  function shrineHtml() {
+    const row = (v, i, name, color, note) => `<button data-do="boon" data-v="${v}" style="display:block;width:100%;text-align:left;margin:6px 0;padding:8px 10px"><b style="color:${color}">${i}. ${name}</b><br><span class="muted">${note}</span></button>`;
+    const offer = s.shrine.offer.map((k) => [k, B.shrine.boons[k]]), up = (t) => t[0].toUpperCase() + t.slice(1);
+    return `<h2 style="color:#ffc8f4">A quiet shrine</h2><div style="margin:6px 0 10px">It will do one thing for you, once. A boon lasts for this floor and the next.</div>
+      ${offer.map(([k, b], i) => row(k, i + 1, b.name, b.color, `${up(b.note)}.`)).join('')}${row('home', offer.length + 1, 'The way home', '#5ce0d0', 'To town, with everything you carry.')}
+      <div style="margin-top:12px"><button data-do="cancel">Not yet (Esc)</button> <span class="muted small" style="margin-left:8px">It will wait while you are on this floor.</span></div>`;
   }
   function confirmHtml() {
     if (asking === 'dive') return `<h2>Go down as you are?</h2><ul style="margin:8px 0 12px;padding-left:18px">${unready().map((w) => `<li>${w}</li>`).join('')}</ul>

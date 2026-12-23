@@ -66,7 +66,19 @@
   }
   // Sight: no wall strictly between. Monsters do not block sight (they do
   // block a spell: it stops at the first one on its line).
-  const los = (s, x0, y0, x1, y1) => line(x0, y0, x1, y1).slice(1, -1).every(([x, y]) => !wall(s, x, y));
+  // Walks line()'s tiles without building them, and stops at the first wall:
+  // on a village's open ground every tile of the map is asked for each turn.
+  function los(s, x0, y0, x1, y1) {
+    const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    let err = dx + dy;
+    for (let first = true; x0 !== x1 || y0 !== y1; first = false) {
+      if (!first && wall(s, x0, y0)) return false;
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+    return true;
+  }
 
   // Steps from (x, y) to every tile, walls only.
   function dist(s, x, y) {
@@ -462,6 +474,8 @@
     if (H && H.buffs && H.buffs.ice2) out.armour += H.buffs.ice2.armour;
     return out;
   }
+  // What a shrine's Might multiplies all your damage by (1 without it).
+  const mightX = (H) => 1 + (boonOf(H, 'might') || { x: 0 }).x;
   // The hero as attributes and gear make them: derived() of the placed
   // attributes plus gear's, plus gear's flat mana, regen and staff.
   function heroD(H) {
@@ -483,12 +497,14 @@
     if (H && H.buffs && H.buffs.aura) D.mp = Math.round(D.mp * (1 - H.buffs.aura.reserve));
     // Whetted Mind holds back its share the same way, on top.
     if (br) D.mp = Math.round(D.mp * (1 - br.reserve));
-    D.haste = K.haste || 0; D.speed = Math.min(B.stats.speedCap, 1 + curve('speed', D.haste));
+    // A shrine's Swiftness multiplies it, under the same ceiling.
+    D.haste = K.haste || 0; D.speed = Math.min(B.stats.speedCap, (1 + curve('speed', D.haste)) * (1 + (boonOf(H, 'swift') || { speed: 0 }).speed));
     // The weapon adds like a spell (2026-12-17): (2 + the staff's damage) x
     // (1 + Strength's 8% a point + Keen). Keen and Strength add, as a
     // school's % adds with Intelligence; they used to multiply.
     D.meleeX += K.meleeX || 0;
-    D.melee = Math.round((B.hero.melee + (K.melee || 0)) * (1 + D.meleeX));
+    // A shrine's Might multiplies the lot, here and in spellMult.
+    D.melee = Math.round((B.hero.melee + (K.melee || 0)) * (1 + D.meleeX) * mightX(H));
     D.stats = st;
     return D;
   }
@@ -646,7 +662,8 @@
   const heatOf = (H, school) => 1 + (school === 'fire' && heartOf(H) ? heartOf(H).hot : 0);
   // The burn a monster has still to take, all its burns together.
   const burnLeft = (m) => (m.burns || []).reduce((t, b) => t + b.per * b.left, 0);
-  const costOf = (mastery, H, k) => { const K = kit(H); return +(spell(mastery, k).cost * (1 - thriftOf(H, B.spells[k].school)) + K.spellCost).toFixed(1); };
+  // A shrine's Focus takes its share off the whole of it.
+  const costOf = (mastery, H, k) => { const K = kit(H), f = boonOf(H, 'focus'); return +((spell(mastery, k).cost * (1 - thriftOf(H, B.spells[k].school)) + K.spellCost) * (f ? 1 - f.save : 1)).toFixed(1); };
   const castCost = (s, k) => costOf(s.mastery, s.hero, k);
   // A shop entry's name and list price: gear is a plain base.
   const shopName = (key) => B.shop[key].kind === 'gear' ? I.bases[key].name : B.shop[key].name;
@@ -698,12 +715,12 @@
     const H = s.hero, r = s.rand, here = s.roomOf[H.y * s.w + H.x];
     const ids = s.rooms.map((_, i) => i).filter((i) => i !== here && !(s.merchant && s.merchant.room === i));
     const room = s.rooms[ids.length ? ids[Math.floor(r() * ids.length)] : 0];
-    const taken = (x, y) => monAt(s, x, y) || (x === H.x && y === H.y) || (s.merchant && s.merchant.x === x && s.merchant.y === y)
+    const taken = (x, y) => wall(s, x, y) || monAt(s, x, y) || (x === H.x && y === H.y) || (s.merchant && s.merchant.x === x && s.merchant.y === y)
       || (s.captive && s.captive.x === x && s.captive.y === y)
-      || [s.stairs.up, s.stairs.down, s.portal, s.waystone].some((st) => st && st[0] === x && st[1] === y);
+      || [s.stairs.up, s.stairs.down, s.portal, s.waystone, s.shrine && [s.shrine.x, s.shrine.y]].some((st) => st && st[0] === x && st[1] === y);
     const spot = () => [room.x + Math.floor(r() * room.w), room.y + Math.floor(r() * room.h)];
     let at = spot();
-    for (let t = 0; t < 50 && taken(at[0], at[1]); t++) at = spot();
+    for (let t = 0; t < 300 && taken(at[0], at[1]); t++) at = spot();
     (s.loot = s.loot || []).push({ x: at[0], y: at[1], pack: { owner: pk.owner, item: pk.item, gold: pk.gold } });
     // The guard: the kind that killed the owner, else the depth's commonest.
     const k = B.monsters[pk.killer] && !B.monsters[pk.killer].boss ? pk.killer : Object.entries(weightsAt(s.dungeon, s.depth)).sort((a, b) => b[1] - a[1])[0][0];
@@ -752,54 +769,229 @@
   const freshRun = () => ({ xp: 0, kills: 0, deepest: 1, turns: 0 });
   const litChance = (depth) => Math.max(B.sight.litMin, B.sight.lit - B.sight.litFall * (depth - 1));
 
-  // Rooms placed at random without touching, joined in a chain by L-shaped
-  // corridors plus one extra join for a loop. The hero arrives on the up
-  // stairs (or, coming up from below, on the down stairs); the down stairs
-  // are in the room furthest from the arrival.
+  // ---- floor styles (balance.js layouts; Tom, 2026-12-23) ----
+  // Each makes { walls, roomOf, rooms } or null if this try does not fit.
+  // `rooms` is what everything below places things in, and mid(room) is
+  // always floor with nothing solid beside it in a cave.
+  const mid = (o) => [Math.floor(o.x + o.w / 2), Math.floor(o.y + o.h / 2)];
+  // The web: rooms at random without touching, each joined to its nearest
+  // (a shortest tree), and a few loops between near ones. It was a chain in
+  // order from left to right, arriving in the leftmost: on 300 floors of
+  // 300 the stairs down were to the right, and a third of the rooms lay on
+  // the one road there (Tom: "it may be too predictable").
+  function webFloor(r, L, lit) {
+    const { w, h } = L, walls = new Uint8Array(w * h).fill(1), roomOf = new Int16Array(w * h).fill(-1), rooms = [];
+    const want = ri(r, L.rooms[0], L.rooms[1]);
+    for (let a = 0; a < Math.max(300, 40 * want) && rooms.length < want; a++) {
+      const rw = ri(r, L.roomW[0], L.roomW[1]), rh = ri(r, L.roomH[0], L.roomH[1]);
+      const x = ri(r, 1, w - rw - 1), y = ri(r, 1, h - rh - 1);
+      if (rooms.some((o) => x < o.x + o.w + 2 && o.x < x + rw + 2 && y < o.y + o.h + 2 && o.y < y + rh + 2)) continue;
+      rooms.push({ x, y, w: rw, h: rh, lit: r() < lit });
+    }
+    if (rooms.length < L.rooms[0]) return null;
+    rooms.forEach((o, i) => {
+      for (let y = o.y - 1; y <= o.y + o.h; y++) for (let x = o.x - 1; x <= o.x + o.w; x++) if (roomOf[y * w + x] < 0) roomOf[y * w + x] = i;
+      for (let y = o.y; y < o.y + o.h; y++) for (let x = o.x; x < o.x + o.w; x++) walls[y * w + x] = 0;
+    });
+    const dig = (a, b) => {
+      let [x, y] = mid(a); const [tx, ty] = mid(b), hFirst = r() < 0.5;
+      const go = (axis) => {
+        if (axis === 'x') while (x !== tx) { x += Math.sign(tx - x); walls[y * w + x] = 0; }
+        else while (y !== ty) { y += Math.sign(ty - y); walls[y * w + x] = 0; }
+      };
+      go(hFirst ? 'x' : 'y'); go(hFirst ? 'y' : 'x');
+    };
+    const pairs = [];
+    rooms.forEach((a, i) => { for (let j = i + 1; j < rooms.length; j++) { const p = mid(a), q = mid(rooms[j]); pairs.push([Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]), i, j]); } });
+    pairs.sort((a, b) => a[0] - b[0]);
+    // Nearest pairs first, each joined only if it is not already reachable.
+    const group = rooms.map((_, i) => i), spare = [];
+    for (const [, i, j] of pairs) {
+      if (group[i] === group[j]) { spare.push([i, j]); continue; }
+      const from = group[j], to = group[i];
+      group.forEach((g, k) => { if (g === from) group[k] = to; });
+      dig(rooms[i], rooms[j]);
+    }
+    const near = spare.slice(0, rooms.length);
+    for (let k = Math.max(1, Math.round(rooms.length * B.layouts.web.loops)); k > 0 && near.length; k--) { const [i, j] = near.splice(ri(r, 0, near.length - 1), 1)[0]; dig(rooms[i], rooms[j]); }
+    return { walls, roomOf, rooms };
+  }
+  // A cave: grown, not dug (each tile takes after its neighbours, a few
+  // times over), so no rooms and no doors. Its `rooms` are chambers: spots
+  // with open floor on all sides, spread out, each with the box round it
+  // to place things in, and owning the ground nearest to it on foot. Never
+  // lit, at any depth (Tom, 2026-12-23, seeing monsters far past his torch:
+  // "I'm in the caves, though, and it should never be lit").
+  function caveFloor(r, L) {
+    const C = B.layouts.caves, { w, h } = L, at = (x, y) => y * w + x;
+    let walls = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) walls[at(x, y)] = x < 1 || y < 1 || x >= w - 1 || y >= h - 1 || r() < C.rock ? 1 : 0;
+    for (let p = 0; p < C.passes; p++) {
+      const next = new Uint8Array(w * h).fill(1);
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { let n = walls[at(x, y)]; for (const [a, b] of N8) n += walls[at(x + a, y + b)]; next[at(x, y)] = n >= 5 ? 1 : 0; }
+      walls = next;
+    }
+    // The biggest cavern is the floor; the rest is filled in.
+    const g = { w, h, walls }, done = new Uint8Array(w * h);
+    let best = [];
+    for (let i = 0; i < w * h; i++) {
+      if (walls[i] || done[i]) continue;
+      const q = [i]; done[i] = 1;
+      for (let k = 0; k < q.length; k++) for (const [a, b] of N8) { const x = q[k] % w + a, y = Math.floor(q[k] / w) + b; if (!wall(g, x, y) && !done[at(x, y)]) { done[at(x, y)] = 1; q.push(at(x, y)); } }
+      if (q.length > best.length) best = q;
+    }
+    if (best.length < C.least * w * h) return null;
+    walls.fill(1); for (const i of best) walls[i] = 0;
+    const e = Math.floor(C.box / 2), rooms = [], spots = best.filter((i) => {
+      const x = i % w, y = Math.floor(i / w);
+      return x > e && y > e && x < w - 1 - e && y < h - 1 - e && N8.every(([a, b]) => !walls[at(x + a, y + b)]);
+    });
+    const want = ri(r, L.rooms[0], L.rooms[1]);
+    while (spots.length && rooms.length < want) {
+      const i = spots.splice(Math.floor(r() * spots.length), 1)[0], x = i % w, y = Math.floor(i / w);
+      if (rooms.some((o) => cheb({ x: o.x + e, y: o.y + e }, { x, y }) < C.box)) continue;
+      rooms.push({ x: x - e, y: y - e, w: C.box, h: C.box, lit: false });
+    }
+    if (rooms.length < L.rooms[0]) return null;
+    const roomOf = new Int16Array(w * h).fill(-1), q = rooms.map((o) => at(...mid(o)));
+    q.forEach((i, n) => { roomOf[i] = n; });
+    for (let k = 0; k < q.length; k++) for (const [a, b] of N8) {
+      const x = q[k] % w + a, y = Math.floor(q[k] / w) + b, i = at(x, y);
+      if (roomOf[i] >= 0) continue;
+      roomOf[i] = roomOf[q[k]];
+      if (!walls[i]) q.push(i);
+    }
+    return { walls, roomOf, rooms };
+  }
+  // A village (Tom: "an inverted dungeon ... a few rooms, but the entire
+  // dungeon is "open-field" with a rock border ... small villages of
+  // monsters?"): open ground, a few walled halls standing on it, square or
+  // round, and camps between them. All of it in the light: the field is
+  // `day` (roomOf -1), and each hall has its fire, so a look through the
+  // door says who is home. `rooms` are the halls; `camps` hold only
+  // monsters. You arrive by the border, on any side.
+  function villageFloor(r, L, round) {
+    const V = B.layouts.villages, { w, h } = L, at = (x, y) => y * w + x;
+    const walls = new Uint8Array(w * h), roomOf = new Int16Array(w * h).fill(-1), rooms = [], trees = [];
+    // The border: a wandering line of rock.
+    const edge = (len) => { const e = []; let v = 3; for (let i = 0; i < len; i++) { if (r() < 0.45) v = Math.max(2, Math.min(6, v + (r() < 0.5 ? -1 : 1))); e.push(v); } return e; };
+    const [t, b, l, g] = [edge(w), edge(w), edge(h), edge(h)];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (y < t[x] || y >= h - b[x] || x < l[y] || x >= w - g[y]) walls[at(x, y)] = 1;
+    // A hall's own tiles: its rectangle, or the ellipse in it.
+    const holds = (o, x, y) => x >= o.x && y >= o.y && x < o.x + o.w && y < o.y + o.h
+      && (!round || ((x + .5 - o.x - o.w / 2) / (o.w / 2)) ** 2 + ((y + .5 - o.y - o.h / 2) / (o.h / 2)) ** 2 <= 1);
+    const want = ri(r, ...V.halls), A = V.apart + 2;
+    for (let a = 0; a < 600 && rooms.length < want; a++) {
+      const rh = round ? ri(r, ...V.round) : ri(r, ...V.hallH), rw = round ? rh + ri(r, 0, 4) : ri(r, ...V.hallW), x = ri(r, 10, w - rw - 10), y = ri(r, 9, h - rh - 9);
+      if (rooms.some((o) => x < o.x + o.w + A && o.x < x + rw + A && y < o.y + o.h + A && o.y < y + rh + A)) continue;
+      rooms.push({ x, y, w: rw, h: rh, lit: true });
+    }
+    if (rooms.length < V.halls[0]) return null;
+    rooms.forEach((o, n) => {
+      for (let y = o.y - 1; y <= o.y + o.h; y++) for (let x = o.x - 1; x <= o.x + o.w; x++) {
+        if (holds(o, x, y)) { walls[at(x, y)] = 0; roomOf[at(x, y)] = n; }
+        else if (N8.some(([p, q]) => holds(o, x + p, y + q))) walls[at(x, y)] = 1;
+      }
+      // Its doors, on different sides: from the middle straight out.
+      const sides = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+      for (let k = o.w * o.h > 80 ? 2 : ri(r, ...V.doors); k > 0; k--) {
+        const [p, q] = sides.splice(ri(r, 0, sides.length - 1), 1)[0], off = ri(r, -1, 1);
+        let [x, y] = mid(o);
+        if (p) y += off; else x += off;
+        while (holds(o, x, y)) { x += p; y += q; }
+        while (walls[at(x, y)] && x >= o.x - 1 && y >= o.y - 1 && x <= o.x + o.w && y <= o.y + o.h) { walls[at(x, y)] = 0; x += p; y += q; }
+      }
+    });
+    // Boulders and stands of trees, two tiles clear of every hall, so no
+    // door is ever blocked. A tree is rock to every rule (feet, sight,
+    // shots): `trees` is only how it is drawn.
+    const by = (x, y, n) => rooms.some((o) => x >= o.x - 1 - n && x <= o.x + o.w + n && y >= o.y - 1 - n && y <= o.y + o.h + n);
+    for (let k = ri(r, ...V.rocks); k > 0; k--) {
+      const tree = r() < V.trees; let x = ri(r, 5, w - 6), y = ri(r, 5, h - 6);
+      for (let i = tree ? ri(r, 3, 11) : ri(r, 1, 5); i > 0; i--) {
+        if (x > 1 && y > 1 && x < w - 2 && y < h - 2 && !walls[at(x, y)] && !by(x, y, 2)) { walls[at(x, y)] = 1; if (tree) trees.push(at(x, y)); }
+        const step = tree ? ri(r, 1, 2) : 1;
+        if (r() < 0.5) x += r() < 0.5 ? step : -step; else y += r() < 0.5 ? step : -step;
+      }
+    }
+    const open = (x, y) => !walls[at(x, y)] && !by(x, y, 0);
+    let start = null;
+    for (let i = 0; i < 4000 && !start; i++) { const x = ri(r, 2, w - 3), y = ri(r, 2, h - 3); if (open(x, y) && !by(x, y, 6) && (x < 12 || y < 10 || x > w - 13 || y > h - 11)) start = { x, y, w: 1, h: 1 }; }
+    if (!start) return null;
+    const d = dist({ w, h, walls }, start.x, start.y);
+    if (rooms.some((o) => !isFinite(d[at(...mid(o))]))) return null;
+    for (let i = 0; i < d.length; i++) if (!isFinite(d[i])) walls[i] = 1;
+    const camps = [], camp = V.camps;
+    for (let i = 0; i < 2000 && camps.length < camp; i++) {
+      const x = ri(r, 6, w - 7), y = ri(r, 6, h - 7);
+      if (open(x, y) && euclid({ x, y }, start) >= V.berth + 3 && !camps.some((o) => cheb({ x: o.x + 2, y: o.y + 2 }, { x, y }) < 8)) camps.push({ x: x - 2, y: y - 2, w: 5, h: 5, camp: true });
+    }
+    return { walls, roomOf, rooms, start, camps, trees, day: true };
+  }
+  const FLOORS = { web: webFloor, caves: caveFloor, villages: (r, L) => villageFloor(r, L, false), round: (r, L) => villageFloor(r, L, true) };
+  // The style of a floor: drawn by the dungeon's weights, a web where it
+  // names none. A boss's floor is a web: every boss was tuned in a room.
+  function styleOf(r, dg, depth) {
+    const wt = Object.entries(dg.layouts || { web: 1 });
+    if (wt.length === 1 || (dg.boss && depth >= dg.bottom)) return 'web';
+    let t = r() * wt.reduce((x, [, v]) => x + v, 0);
+    for (const [k, v] of wt) if ((t -= v) < 0) return k;
+    return 'web';
+  }
+
+  // ---- shrines (balance.js shrine; Tom, 2026-12-23) ----
+  // A boon you carry: hero.boons[key] is the floors it has left, this one
+  // included. Null without it.
+  const boonOf = (H, k) => (H && H.boons && H.boons[k] > 0 ? B.shrine.boons[k] : null);
+  // What you take after Stoneskin.
+  const skin = (H, n) => { const b = boonOf(H, 'stone'); return b && n > 0 ? Math.max(1, Math.round(n * (1 - b.cut))) : n; };
+  // One floor less on every boon, as you leave a floor; what it says.
+  function fadeBoons(H) {
+    const ev = [];
+    for (const k of Object.keys(H.boons || {})) if (--H.boons[k] <= 0) { delete H.boons[k]; ev.push({ t: 'muted', msg: `The shrine's ${B.shrine.boons[k].name} leaves you.` }); }
+    return ev;
+  }
+  // The level as walking it would draw it (a Scroll of Mapping, Sight).
+  // Floor, and the walls that face floor; not seen.fill(1), which marked
+  // the solid rock between rooms too and drew it all as remembered wall,
+  // leaving the rooms as black holes in grey (Tom, first play).
+  function mapAll(s) {
+    for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) if (!wall(s, x, y) || N8.some(([a, b]) => !wall(s, x + a, y + b))) s.seen[y * s.w + x] = 1;
+  }
+
+  // A level in one of the styles above. The hero arrives on the up stairs,
+  // in any room (or, coming up from below, on the down stairs); the down
+  // stairs are in any room most of the way (layouts.far) to the farthest.
   //   hero, run: carried from the level before (health, mana, experience).
   //   arrive: 'up' (came down) or 'down' (came up).
   //   opts (test 14): dungeon, its id (the Trial by default); captive, the
   //     Trial's bottom has the captive merchant, not a bare portal (until he
   //     is freed: then he is in town); town, a town exists, so the top
-  //     level's up stairs lead to it.
+  //     level's up stairs lead to it; layout, a style by name (the tests).
   function newLevel(seed, depth, mastery, hero = freshHero(), run = freshRun(), arrive = 'up', opts = {}) {
     const id = B.dungeons[opts.dungeon] ? opts.dungeon : 'trial', dg = DG(id), r = rng(seed), L = { ...B.level, ...(dg.level || {}) }, { w, h } = L;
+    const layout = FLOORS[opts.layout] ? opts.layout : styleOf(r, dg, depth), cave = layout === 'caves', village = layout === 'villages' || layout === 'round', V = B.layouts.villages;
     for (let tries = 0; tries < 200; tries++) {
-      const walls = new Uint8Array(w * h).fill(1), roomOf = new Int16Array(w * h).fill(-1), rooms = [];
-      const want = ri(r, L.rooms[0], L.rooms[1]);
-      for (let a = 0; a < Math.max(300, 40 * want) && rooms.length < want; a++) {
-        const rw = ri(r, L.roomW[0], L.roomW[1]), rh = ri(r, L.roomH[0], L.roomH[1]);
-        const x = ri(r, 1, w - rw - 1), y = ri(r, 1, h - rh - 1);
-        if (rooms.some((o) => x < o.x + o.w + 2 && o.x < x + rw + 2 && y < o.y + o.h + 2 && o.y < y + rh + 2)) continue;
-        rooms.push({ x, y, w: rw, h: rh, lit: r() < litChance(depth) });
-      }
-      if (rooms.length < L.rooms[0]) continue;
-      rooms.sort((a, b) => a.x - b.x);
-      rooms.forEach((o, i) => {
-        for (let y = o.y - 1; y <= o.y + o.h; y++) for (let x = o.x - 1; x <= o.x + o.w; x++) if (roomOf[y * w + x] < 0) roomOf[y * w + x] = i;
-        for (let y = o.y; y < o.y + o.h; y++) for (let x = o.x; x < o.x + o.w; x++) walls[y * w + x] = 0;
-      });
-      const mid = (o) => [Math.floor(o.x + o.w / 2), Math.floor(o.y + o.h / 2)];
-      const dig = (a, b) => {
-        let [x, y] = mid(a); const [tx, ty] = mid(b), hFirst = r() < 0.5;
-        const go = (axis) => {
-          if (axis === 'x') while (x !== tx) { x += Math.sign(tx - x); walls[y * w + x] = 0; }
-          else while (y !== ty) { y += Math.sign(ty - y); walls[y * w + x] = 0; }
-        };
-        go(hFirst ? 'x' : 'y'); go(hFirst ? 'y' : 'x');
-      };
-      for (let i = 1; i < rooms.length; i++) dig(rooms[i - 1], rooms[i]);
-      dig(rooms[ri(r, 0, rooms.length - 1)], rooms[ri(r, 0, rooms.length - 1)]);
-
+      const made = FLOORS[layout](r, L, litChance(depth));
+      if (!made) continue;
+      const { walls, roomOf, rooms } = made, camps = made.camps || [];
       const s = {
-        w, h, walls, roomOf, rooms, depth, dungeon: id, mastery, hero, run, mons: [], turn: 0, over: null, go: null,
+        w, h, walls, roomOf, rooms, layout, depth, dungeon: id, mastery, hero, run, mons: [], turn: 0, over: null, go: null,
         stairs: { up: null, down: null }, seen: new Uint8Array(w * h), vis: new Uint8Array(w * h), rand: rng(seed ^ 0x9e3779b9),
       };
-      // Arrival room: the leftmost; the down stairs: the room furthest away.
-      const start = rooms[0], sm = mid(start), d = dist(s, sm[0], sm[1]);
-      const far = rooms.slice(1).sort((a, b) => d[mid(b)[1] * w + mid(b)[0]] - d[mid(a)[1] * w + mid(a)[0]])[0];
-      if (!isFinite(d[mid(far)[1] * w + mid(far)[0]])) continue;
-      const inside = (o) => [ri(r, o.x, o.x + o.w - 1), ri(r, o.y, o.y + o.h - 1)];
+      if (village) { s.day = true; s.trees = made.trees; }
+      // Arrival: any room, or a village's border. The way down: any of those
+      // most of the way to the farthest, so the farthest corner is a guess
+      // and not an answer. A village's is in a hall, always, or a floor
+      // could be crossed without a door opened.
+      const start = made.start || rooms[ri(r, 0, rooms.length - 1)], sm = mid(start), d = dist(s, sm[0], sm[1]), walk = (o) => d[mid(o)[1] * w + mid(o)[0]];
+      const away = rooms.filter((o) => o !== start), top = Math.max(...away.map(walk));
+      if (!isFinite(top)) continue;
+      const fars = away.filter((o) => walk(o) >= (village ? V.far : B.layouts.far) * top), far = fars[ri(r, 0, fars.length - 1)];
+      // A floor tile of a room (a chamber's box has rock in it; a round
+      // hall's corners are outside, and a camp is never in one).
+      const own = (o, i) => !walls[i] && (!village || roomOf[i] === rooms.indexOf(o));
+      const inside = (o) => { for (;;) { const x = ri(r, o.x, o.x + o.w - 1), y = ri(r, o.y, o.y + o.h - 1); if (own(o, y * w + x)) return [x, y]; } };
       // The bottom level: where the stairs down would be, a portal to town;
       // or the captive merchant, who opens it when you reach him; or
       // nothing, with the boss in that room, whose death opens it.
@@ -834,7 +1026,24 @@
         const inRoom = (o, p) => p && p[0] >= o.x && p[0] < o.x + o.w && p[1] >= o.y && p[1] < o.y + o.h;
         const cr = sideRooms.filter((o) => !(s.merchant && rooms.indexOf(o) === s.merchant.room) && !inRoom(o, s.waystone));
         const room = cr.length ? cr[ri(r, 0, cr.length - 1)] : sideRooms[0] || far;
-        s.captive = { x: room.x + room.w - 1, y: room.y + room.h - 1, who };
+        // In a cave, the chamber's middle: open on all sides, so whoever
+        // stands there never plugs a passage.
+        const [x, y] = cave || village ? mid(room) : [room.x + room.w - 1, room.y + room.h - 1];
+        s.captive = { x, y, who };
+      }
+      // A shrine: a side room with nothing else in it, in a corner of its
+      // own, so it is walked to and never run over. Its offer is drawn now
+      // (two boons, none the hero carries), so it reads the same each time
+      // you come back to it.
+      if (dg.shrines !== false && r() < B.shrine.chance) {
+        const has = (o, p) => p && p[0] >= o.x && p[0] < o.x + o.w && p[1] >= o.y && p[1] < o.y + o.h;
+        const sr = sideRooms.filter((o) => !(s.merchant && rooms.indexOf(o) === s.merchant.room) && !has(o, s.waystone) && !has(o, s.captive && [s.captive.x, s.captive.y]));
+        if (sr.length) {
+          const room = sr[ri(r, 0, sr.length - 1)], [x, y] = cave || village ? mid(room) : [room.x + room.w - 1, room.y];
+          const pool = Object.keys(B.shrine.boons).filter((k) => !boonOf(hero, k)), offer = [];
+          while (offer.length < B.shrine.offers && pool.length) offer.push(pool.splice(ri(r, 0, pool.length - 1), 1)[0]);
+          s.shrine = { x, y, offer };
+        }
       }
       const here = arrive === 'down' ? (s.stairs.down || s.portal) : sm, hereRoom = arrive === 'down' ? far : start;
       hero.x = here[0]; hero.y = here[1];
@@ -846,14 +1055,34 @@
       // Warrens' x2.5, a 25% share put 2.5 times the monsters in the room
       // you arrive in, 15.5 on depth 22 and up to 34 (Tom, 2026-12-16:
       // "this is insane", going up and down for a quieter room).
-      const startChance = depth > B.spawn.safeUntil ? Math.min(B.spawn.startRoomMax, B.spawn.startRoom * (depth - B.spawn.safeUntil)) / L.monsters : 0;
+      // None in a cave or a village: the ground kept clear there is wider
+      // than where you arrive, so its share would be drawn and then lost (a
+      // quarter of the Abyss's monsters, measured).
+      const startChance = !cave && !village && depth > B.spawn.safeUntil ? Math.min(B.spawn.startRoomMax, B.spawn.startRoom * (depth - B.spawn.safeUntil)) / L.monsters : 0;
       const n = Math.round((B.spawn.base + B.spawn.per * depth) * L.monsters);
-      const clear = (x, y) => !monAt(s, x, y) && !(x === hero.x && y === hero.y) && euclid({ x, y }, hero) >= 3
+      // No walls round where you arrive in a cave: more ground kept clear.
+      const berth = cave ? B.layouts.caves.berth : village ? V.berth : 3;
+      const clear = (x, y) => !monAt(s, x, y) && !(x === hero.x && y === hero.y) && euclid({ x, y }, hero) >= berth
+        && !(s.shrine && s.shrine.x === x && s.shrine.y === y)
         && ![s.stairs.up, s.stairs.down, s.portal, s.waystone, s.bossAt].some((st) => st && st[0] === x && st[1] === y)
         && !(s.merchant && euclid({ x, y }, s.merchant) < 3) && !(s.captive && euclid({ x, y }, s.captive) < 2);
       // A pack (test 10) arrives whole in one room and uses packSlots of
       // the level's count, so a floor of jackals is not wall-to-wall. The
       // boss's room is left to the boss and his escort.
+      // A village's go to a hall while it has places (V.perHall for the
+      // biggest, by floor), or to a camp: V.outside of them, and whoever
+      // finds every hall full. A camp holds one pack, or V.perCamp; they
+      // fill in turn, so a quiet floor has few. One cry wakes nearly a
+      // whole hall, and all of a camp.
+      const big = Math.max(...rooms.map((o) => o.w * o.h)), inHall = new Map();
+      const home = (size) => {
+        const free = rooms.filter((o) => o !== hereRoom && (inHall.get(o) || 0) + size <= V.perHall * o.w * o.h / big);
+        const camp = camps.find((o) => !inHall.get(o) || inHall.get(o) + size <= V.perCamp), out = camp && (!free.length || r() < V.outside);
+        const o = out ? camp : free.length ? free[ri(r, 0, free.length - 1)]
+          : rooms.filter((x) => x !== hereRoom).sort((a, b) => (inHall.get(a) || 0) / (a.w * a.h) - (inHall.get(b) || 0) / (b.w * b.h))[0];
+        inHall.set(o, (inHall.get(o) || 0) + size);
+        return o;
+      };
       let inStart = 0;
       for (let used = 0; used < n;) {
         const k = pick(), T = B.monsters[k], size = T.pack ? ri(r, T.pack[0], T.pack[1]) : 1;
@@ -861,7 +1090,7 @@
         const others = rooms.filter((o) => o !== hereRoom && o !== bossRoom && !(s.merchant && rooms.indexOf(o) === s.merchant.room));
         // The other room is drawn only when needed, as before the cap, so a
         // level that never meets the cap is the same level it was.
-        const room = r() < startChance && inStart + size <= B.spawn.startRoomCap ? hereRoom : others[ri(r, 0, others.length - 1)];
+        const room = village ? home(size) : r() < startChance && inStart + size <= B.spawn.startRoomCap ? hereRoom : others[ri(r, 0, others.length - 1)];
         if (room === hereRoom) inStart += size;
         for (let placed = 0, t = 0; placed < size && t < 30 * size; t++) {
           const [x, y] = inside(room);
@@ -935,12 +1164,18 @@
         const at = [];
         rooms.forEach((o) => {
           if (o === hereRoom || o === bossRoom) return;
+          // A chamber: any rock in its box with floor beside it.
+          if (cave) {
+            for (let y = o.y; y < o.y + o.h; y++) for (let x = o.x; x < o.x + o.w; x++) if (walls[y * w + x] && x > 0 && y > 0 && x < w - 1 && y < h - 1 && N8.slice(0, 4).some(([a, b]) => !walls[(y + b) * w + x + a])) at.push([x, y]);
+            return;
+          }
           for (let x = o.x; x < o.x + o.w; x++) for (const y of [o.y - 1, o.y + o.h]) if (walls[y * w + x] && y > 0 && y < h - 1) at.push([x, y]);
           for (let y = o.y; y < o.y + o.h; y++) for (const x of [o.x - 1, o.x + o.w]) if (walls[y * w + x] && x > 0 && x < w - 1) at.push([x, y]);
         });
         if (at.length) { const [x, y] = at[Math.floor(r() * at.length)]; s.veins = [{ x, y, left: B.vein.blows }]; }
       }
       run.deepest = Math.max(run.deepest, depth);
+      if (boonOf(hero, 'sight')) mapAll(s);
       view(s);
       return s;
     }
@@ -954,14 +1189,14 @@
   // Ice Armor 1's shell: a flat part and a share of max health (balance.js
   // spells.ice), read when it is cast, so Constitution and gear grow it.
   const iceShell = (H, sp) => Math.round(sp.flat + sp.absorb * heroD(H).hp);
-  const lightOf = (H) => B.sight.torch + ((H.buffs && H.buffs.light) ? H.buffs.light.plus : 0) + (kit(H).light || 0);
+  const lightOf = (H) => B.sight.torch + ((H.buffs && H.buffs.light) ? H.buffs.light.plus : 0) + (kit(H).light || 0) + (boonOf(H, 'sight') || { light: 0 }).light;
   // Sense Monsters: every monster within its radius, through walls.
   const sensed = (s) => { const b = s.hero.buffs && s.hero.buffs.sense; return b ? s.mons.filter((m) => euclid(m, s.hero) <= b.radius + 0.5) : []; };
   function view(s) {
     const H = s.hero, vis = s.vis, reach = Math.max(lightOf(H), B.sight.infra) + 0.5;
     vis.fill(0);
     for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
-      const i = y * s.w + x, ro = s.roomOf[i], lit = ro >= 0 && s.rooms[ro].lit;
+      const i = y * s.w + x, ro = s.roomOf[i], lit = ro >= 0 ? s.rooms[ro].lit : !!s.day;
       if (!lit && Math.hypot(x - H.x, y - H.y) > reach) continue;
       if (los(s, H.x, H.y, x, y)) { vis[i] = 1; s.seen[i] = 1; }
     }
@@ -1192,13 +1427,13 @@
   function heroFire(s, ev, t) {
     const H = s.hero, b = H.burn, f = fireAt(s, H.x, H.y);
     if (f && H.hp > 0) {
-      const took = Math.max(1, Math.round(f.dmg * (1 - fireRes(H)) * t));
+      const took = skin(H, Math.max(1, Math.round(f.dmg * (1 - fireRes(H)) * t)));
       H.hp -= took; s.lastHit = f.by;
       ev.push({ t: 'bad', msg: `The burning ground sears you for ${took}.` });
     }
     if (b && H.hp > 0) {
       b.clock += t;
-      while (b.clock >= 1 - 1e-9 && b.left > 0) { b.clock -= 1; b.left--; H.hp -= b.per; s.lastHit = b.by; ev.push({ t: 'bad', msg: `You burn for ${b.per}.` }); }
+      while (b.clock >= 1 - 1e-9 && b.left > 0) { const per = skin(H, b.per); b.clock -= 1; b.left--; H.hp -= per; s.lastHit = b.by; ev.push({ t: 'bad', msg: `You burn for ${per}.` }); }
       if (b.left <= 0) delete H.burn;
     }
     if (s.fire) { for (const q of s.fire) q.left -= t; s.fire = s.fire.filter((q) => q.left > 1e-9); if (!s.fire.length) delete s.fire; }
@@ -1414,7 +1649,8 @@
   // What Mana Aura multiplies a spell's damage by (1 without it).
   const auraX = (H) => (H && H.buffs && H.buffs.aura && H.buffs.aura.x) || 1;
   // A spell's damage multiplier: Intelligence, the school's gear, the aura.
-  const spellMult = (H, school) => (heroD(H).spellX + (kit(H)[school + 'X'] || 0)) * auraX(H);
+  // A shrine's Might too.
+  const spellMult = (H, school) => (heroD(H).spellX + (kit(H)[school + 'X'] || 0)) * auraX(H) * mightX(H);
 
   // Thundercloud (storm II): one at a time; a recast moves it and renews
   // it. `clock` banks the turns as they pass (a Tailwind step is half).
@@ -1721,6 +1957,7 @@
         H.x = nx; H.y = ny;
         if (H.buffs && H.buffs.tailwind) pace = 0.5;
         pickUp(s, ev);
+        if (s.shrine && s.shrine.x === nx && s.shrine.y === ny) ev.push({ t: 'good', msg: `A quiet shrine. It offers ${[...s.shrine.offer.map((k) => B.shrine.boons[k].name), 'the way home'].join(', ').replace(/, ([^,]*)$/, ' or $1')}: Enter to choose, or leave it and come back.` });
         // A waystone: touched, the line keeps this depth (the game reads
         // s.touched); said once a level.
         if (s.waystone && s.waystone[0] === nx && s.waystone[1] === ny && !s.touched) {
@@ -1734,19 +1971,9 @@
       if (!it || !(H.pack[a.item] > 0)) return [{ t: 'warn', msg: `No ${it ? it.name.toLowerCase() + 's' : 'such potion'} left.`, free: true }];
       const D = heroD(H);
       H.pack[a.item]--;
-      // Scroll of Mapping (test 12): the level as walking it would draw it.
-      // Floor, and the walls that face floor; not seen.fill(1), which marked
-      // the solid rock between rooms too and drew it all as remembered wall,
-      // leaving the rooms as black holes in grey (Tom, first play).
+      // Scroll of Mapping (test 12).
       if (it.kind === 'scroll') {
-        for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
-          let near = false;
-          for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) {
-            const nx = x + dx, ny = y + dy;
-            if (nx >= 0 && ny >= 0 && nx < s.w && ny < s.h && !wall(s, nx, ny)) { near = true; break; }
-          }
-          if (near) s.seen[y * s.w + x] = 1;
-        }
+        mapAll(s);
         ev.push({ t: 'good', msg: `You read a scroll of mapping: the whole level is drawn on your map. ${H.pack[a.item]} left.` });
         endTurn(s, ev);
         return ev;
@@ -1880,10 +2107,21 @@
       const on = (st) => st && st[0] === H.x && st[1] === H.y;
       if (on(s.stairs.down)) { s.go = 'down'; return [{ t: 'good', msg: `Down the stairs, to depth ${s.depth + 1}.` }]; }
       if (on(s.portal)) { s.go = 'portal'; return [{ t: 'good', msg: 'You step into the portal.' }]; }
+      // A shrine asks first: the game shows the offer (s.asks), and the
+      // answer comes back as a `boon` action. Neither takes a turn.
+      if (s.shrine && on([s.shrine.x, s.shrine.y])) { s.asks = true; return []; }
       if (on(s.waystone)) { s.go = 'town'; s.touched = s.touched || s.depth; return [{ t: 'good', msg: 'You lay a hand on the waystone and think of town.' }]; }
       if (on(s.stairs.up) && s.depth <= DG(s.dungeon).top) { s.go = 'town'; return [{ t: 'muted', msg: 'Up the stairs and out, back to town.' }]; }
       if (on(s.stairs.up)) { s.go = 'up'; return [{ t: 'muted', msg: `Up the stairs, to depth ${s.depth - 1}. It has changed.` }]; }
       return [{ t: 'warn', msg: 'There are no stairs here.', free: true }];
+    } else if (a.type === 'boon') {
+      const S = s.shrine;
+      if (!S || S.x !== H.x || S.y !== H.y) return [];
+      if (a.v === 'home') { s.shrine = null; s.go = 'town'; return [{ t: 'good', msg: 'The shrine goes dark, and you are standing somewhere you know.' }]; }
+      if (!S.offer.includes(a.v)) return [];
+      s.shrine = null; (H.boons = H.boons || {})[a.v] = B.shrine.floors;
+      view(s);
+      return [{ t: 'r-rare', msg: `${B.shrine.boons[a.v].name}: ${B.shrine.boons[a.v].note}, on this floor and the next. The shrine goes dark.` }];
     } else if (a.type !== 'wait') return [];
     endTurn(s, ev, pace);
     return ev;
@@ -1951,11 +2189,36 @@
     if (H.hp <= 0) { s.over = 'dead'; ev.push({ t: 'bad', msg: `You fall on depth ${s.depth}.` }); }
   }
 
+  // Running (the page takes the steps, one action each, and stops for what
+  // it sees). Rooms and hallways have straight walls, so there a wall that
+  // opens beside you is a door and stops you. A cave's or a field's edge
+  // opens every other step (Tom, 2026-12-23: "It stops quite suddenly at a
+  // lot of edges"): there only coming out of a passage does, and a bump in
+  // the way is stepped round, where straight on is rock and a tile beside
+  // it is not.
+  const rough = (s) => !!s.layout && s.layout !== 'web';
+  // The next step of a run, or null where it ends.
+  function runStep(s, dx, dy) {
+    const H = s.hero, open = ([a, b]) => !wall(s, H.x + a, H.y + b) && !monAt(s, H.x + a, H.y + b);
+    if (open([dx, dy])) return [dx, dy];
+    if (!rough(s) || monAt(s, H.x + dx, H.y + dy)) return null;
+    return (dx && dy ? [[dx, 0], [0, dy]] : dx ? [[dx, -1], [dx, 1]] : [[-1, dy], [1, dy]]).find(open) || null;
+  }
+  // The walls either side of a run, and whether going from `was` to `now`
+  // is a reason to stop.
+  const runSides = (s, dx, dy) => [[-dy, dx], [dy, -dx]].map(([a, b]) => (wall(s, s.hero.x + a, s.hero.y + b) ? '#' : '.')).join('');
+  const runOpens = (s, was, now) => (rough(s) ? was === '##' && now === '..' : [0, 1].some((i) => was[i] === '#' && now[i] === '.'));
+  // The monsters a run watches: one that comes into this list, or moves in
+  // it, stops you. By day a sleeper is seen from across the map, so one
+  // counts only within sight.rest, still well outside any notice.
+  const runWatch = (s) => new Map(s.mons.filter((m) => seesMon(s, m) && (!s.day || m.awake || euclid(m, s.hero) <= B.sight.rest)).map((m) => [m, m.x + ',' + m.y]));
+
   // Rest: wait until health and mana are full, or something comes into
-  // sight, or you are hurt. Up to 500 turns at a time.
+  // sight, or you are hurt. A sleeper further than sight.rest is no reason
+  // not to: on open ground one is nearly always in sight. Up to 500 turns at a time.
   function rest(s) {
     if (s.over) return [];
-    const H = s.hero, seen = () => !!(s.under && s.under.length) || s.mons.some((m) => seesMon(s, m) && !tooFar(s, m));
+    const H = s.hero, seen = () => !!(s.under && s.under.length) || s.mons.some((m) => seesMon(s, m) && !tooFar(s, m) && (m.awake || euclid(m, H) <= B.sight.rest));
     if (seen()) return [{ t: 'warn', msg: 'Not with something in sight.', free: true }];
     const ev = [];
     let n = 0;
@@ -2116,6 +2379,8 @@
     let took = (dmg - el > 0 ? afterArmour(H, dmg - el, s.depth, bare == null ? 1 : bare) : 0) + elTook;
     took = Math.max(B.armour.minHit, took);
     const armTook = Math.max(0, dmg - resTook - took);
+    // A shrine's Stoneskin, on what armour let through, before ice.
+    const bare0 = took; took = skin(H, took); const skinTook = bare0 - took;
     // Ice Armor soaks what armour lets through, then breaks.
     const ice = H.buffs && H.buffs.ice;
     let soaked = 0;
@@ -2128,7 +2393,7 @@
     // guards your pack for the heir.
     if (took > 0) s.lastHit = m.k;
     // What took what: armour, and your resistance when it took any.
-    const cut = [armTook > 0 && `armour took ${armTook}`, resTook > 0 && `${T.element} resistance took ${resTook}`].filter(Boolean).join(', ');
+    const cut = [armTook > 0 && `armour took ${armTook}`, resTook > 0 && `${T.element} resistance took ${resTook}`, skinTook > 0 && `stoneskin took ${skinTook}`].filter(Boolean).join(', ');
     ev.push({ t: 'bad', msg: `${name} ${how} you for ${took}${cut ? ` (${cut})` : ''}${soaked ? ` (ice took ${soaked}${H.buffs.ice ? `, ${H.buffs.ice.absorb} left` : ' and shattered'})` : ''}.` });
     // A wraith's touch (test 14) drains mana with every hit that lands,
     // armour or no: ice and armour keep the body, not the mind.
@@ -2393,7 +2658,7 @@
     setUps, setSack, bagMax, veinAt, upLv, upPrice, learnX, keepShare, lastX, coneTiles, heartOf, thriftOf, heatOf, burnLeft, iceShards, armsOf, frostAura,
     hitsFor, earned, byHits, fitMastery, costOf, placedIn, freePoints, nextAt, inherit, kit, armourK, armourCut, afterArmour, castCost, priceOf, buy,
     curve, tiersOf, potionAt, pickPotion, noticeOf, unaware, weaknesses, iceAt, dodgeOf, inFight, freshMastery, freshHero, freshRun, freshStats, derived, placed, statPrice, newLevel, view, act, rest, castBlock, MT, armourOf, resist, wardItem, seesMon, resType, resOf, pierceOf, RES, heroSpeed, weightsAt, isUtility,
-    schoolOf, lightOf, iceShell, sensed, auraX, spellMult, schoolSpells,
+    boonOf, fadeBoons, runStep, runSides, runOpens, runWatch, schoolOf, lightOf, iceShell, sensed, auraX, spellMult, schoolSpells,
     makeItem, itemMods, refreshItems, valueOf, sellPrice, salvageOf, slotAffixes, reforgeable, canReforge, reforgeOffers, startReforge, takeReforge, withMax, heroD, equip, unequip, sell, pickUp, lootName, shopName, shopPrice,
   };
   if (typeof module !== 'undefined') module.exports = R; else root.RULES = R;
