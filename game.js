@@ -246,11 +246,13 @@
     const D = DG(s.dungeon), bits = [`${D.name}, depth ${s.depth} (${D.top}–${D.bottom}).`];
     if (s.layout === 'caves') bits.push('No halls here, only caves, and no light but yours.');
     else if (s.day) bits.push(`Open ground, and ${s.layout === 'round' ? 'huts' : 'halls'} standing on it.`);
+    else if (s.layout === 'cells') bits.push('Long lamplit halls, with cells down both sides. Some of the doors are shut.');
     else if (!s.rooms.some((o) => o.lit)) bits.push('Every room here is dark.');
     if (s.merchant) bits.push('A merchant keeps shop on this level.');
     if (s.waystone) bits.push('A waystone stands somewhere on this level.');
     if (s.captive && s.captive.who === 'smith') bits.push('Somewhere on this level, hammering: they keep the smith here.');
     else if (s.captive && s.captive.who === 'miner') bits.push('Somewhere on this level, a light that is not theirs: a lost miner.');
+    else if (s.captive && s.captive.who === 'alchemist') bits.push('Glass clinks somewhere on this level, behind a door: they keep the alchemist here, and not alone.');
     else if (s.captive) bits.push('The bottom. The lost merchant is down here somewhere.');
     else if (s.bossAt && !s.portal) bits.push('The bottom. Something old is waiting here.');
     else if (s.portal) bits.push('The bottom: somewhere here is a portal to town.');
@@ -359,7 +361,7 @@
   // and the Cave of Abyss opens.
   function toTown(how) {
     const H = s.hero, D = R.heroD(H);
-    H.hp = D.hp; H.mp = D.mp; delete H.burn; delete H.rust; delete H.boons; s.go = null; s.trading = false;
+    H.hp = D.hp; H.mp = D.mp; delete H.burn; delete H.rust; delete H.boons; delete H.wards; s.go = null; s.trading = false;
     const first = how === 'portal' && s.dungeon === 'trial' && !quests.conquer;
     if (first) quests.conquer = true;
     camp = true; sheet = false; page = 'dungeons'; target = null;
@@ -389,6 +391,7 @@
       if (opens.length) say([{ t: 'r-rare', msg: `He has work for your line, too: ${opens.join(', ')} (the Quests and Dungeons pages).` }]);
     }
     if (d === 'mines') say([{ t: 'r-rare', msg: `The smith keeps his word: a bigger chest. ${B.items.heirloom.mines.length} more heirloom places are for sale on the Items page.` }]);
+    if (d === 'eastWing') say([{ t: 'r-rare', msg: `On his ring, among a hundred others, the key to a cabinet: ${rescued('alchemist') ? 'the alchemist\'s own' : 'an alchemist\'s, by the smell of it'}. ${rescued('alchemist') ? 'There' : 'Once they are free, there'} is a ${B.shop.wardAll.name.toLowerCase()} at the merchant's.` }]);
     say([{ t: 'r-rare', msg: `${D.name} is conquered.` }]);
   }
   // Retire (Tom, 2026-12-14): end the run by choice, and with it the
@@ -601,7 +604,7 @@
     if (d < 0 ? canEdit() && R.shrink(mastery, k, a) : R.grow(mastery, k, a)) { save(); draw(); }
   }
   // ---- the guide (guide.js) ----
-  const deeds = () => ({ conquer: !!quests.conquer, shadow: !!(quests.books && quests.books.includes('assassination')), smith: rescued('smith'), lore: rescued('loremaster'), mines: dungeonOpen('mines') });
+  const deeds = () => ({ conquer: !!quests.conquer, shadow: !!(quests.books && quests.books.includes('assassination')), smith: rescued('smith'), lore: rescued('loremaster'), mines: dungeonOpen('mines'), prison: dungeonOpen('eastWing'), alchemist: rescued('alchemist') });
   // A part of the game just opened: its card, once (Tom, 2026-12-22: the
   // log said the smith was free and never that he has a forge). Asked at
   // every draw, so it waits out whatever is in the way (another dialog, a
@@ -667,6 +670,7 @@
       quests.rescued = { ...(quests.rescued || {}), [who]: true };
       if (who === 'smith') say([{ t: 'r-rare', msg: 'The Blacksmith is free, and sets up his forge in town.' }]);
       if (who === 'miner') { packs(); say([{ t: 'r-rare', msg: `Your bag holds ${R.bagMax()} now, and so will every heir's.` }]); }
+      if (who === 'alchemist') say([{ t: 'r-rare', msg: 'The alchemist is free, and sets out their bottles beside the merchant\'s wares.' }]);
     }
     // Ore, and what a boss leaves: the line's at once, like experience.
     if (s.run.ingots) { ingots += s.run.ingots; s.run.ingots = 0; }
@@ -1032,6 +1036,22 @@
   $('slotCard').addEventListener('mouseleave', (ev) => { if (!ev.relatedTarget || !$('bars').contains(ev.relatedTarget)) { slotHover = null; panels(); } });
 
   // ---- drawing the map ----
+  // A shut door: planks across the gap, and what you heard behind it. Dots
+  // for how many, a red ! for something big, a line for nothing; bare until
+  // you have been near enough to listen.
+  function drawDoor(x, y, vis) {
+    const q = R.doorAt(s, x, y), h = q && q.heard, a = vis ? 1 : 0.6, px = x * T, py = y * T;
+    cx.globalAlpha = a; cx.fillStyle = '#7a5630'; cx.fillRect(px + 1, py + 1, T - 2, T - 2);
+    cx.strokeStyle = '#c89858'; cx.lineWidth = 1; cx.strokeRect(px + 1.5, py + 1.5, T - 3, T - 3);
+    cx.fillStyle = '#20160c'; cx.fillRect(px + 4, py + T / 2 - 5, T - 8, 10);
+    const dot = (dx, c) => { cx.fillStyle = c; cx.beginPath(); cx.arc(px + T / 2 + dx, py + T / 2, 2, 0, 7); cx.fill(); };
+    if (h === 'none') { cx.fillStyle = '#8a8070'; cx.fillRect(px + 7, py + T / 2 - 1, T - 14, 2); }
+    if (h === 'one') dot(0, '#ffd070');
+    if (h === 'some') { dot(-3.5, '#ffd070'); dot(3.5, '#ffd070'); }
+    if (h === 'crowd') for (const d of [-5, 0, 5]) dot(d, '#ff7060');
+    if (h === 'big') { cx.fillStyle = '#ff7060'; cx.font = 'bold 11px monospace'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText('!', px + T / 2, py + T / 2 + 1); }
+    cx.globalAlpha = 1;
+  }
   const C = (x) => x * T + T / 2;
   // The camera (2026-12-16, the Warrens at 88 x 56): the canvas shows
   // B.level's size of the map, its top-left tile at cam. It moves only when
@@ -1064,14 +1084,15 @@
     for (let y = cam.y; y < Math.min(s.h, cam.y + B.level.h); y++) for (let x = cam.x; x < Math.min(s.w, cam.x + B.level.w); x++) {
       const i = y * s.w + x;
       if (!s.seen[i]) continue;
-      const vis = s.vis[i], ro = s.roomOf[i], lit = ro >= 0 && s.rooms[ro].lit, grass = s.day && ro < 0 && field.ground;
+      const vis = s.vis[i], ro = s.roomOf[i], lit = ro >= 0 && s.rooms[ro].lit, hall = s.lamps && ro < 0, grass = s.day && ro < 0 && field.ground;
       // A remembered wall is dimmer than one in sight, but not near black:
       // at #262935 it vanished on a dimmed screen (Tom, 2026-12-20), and
       // the walls are the map you navigate by.
       cx.fillStyle = R.wall(s, x, y) && !trees.has(i)
         ? (vis ? '#4a4f60' : '#3d4252')
-        : vis ? (grass ? grass[(x + y) % 2] : lit ? ((x + y) % 2 ? '#2a2a26' : '#2d2d28') : ((x + y) % 2 ? '#22252e' : '#252832')) : '#14161c';
+        : vis ? (grass ? grass[(x + y) % 2] : lit || hall ? ((x + y) % 2 ? '#2a2a26' : '#2d2d28') : ((x + y) % 2 ? '#22252e' : '#252832')) : '#14161c';
       cx.fillRect(x * T, y * T, T, T);
+      if (R.shutAt(s, x, y)) drawDoor(x, y, vis);
       if (trees.has(i)) {
         cx.globalAlpha = vis ? 1 : 0.45; cx.fillStyle = field.tree || '#5f9a58'; cx.font = '17px monospace'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
         cx.fillText('\u2663', C(x), C(y) + 1); cx.globalAlpha = 1;
@@ -1133,7 +1154,7 @@
         : l.pot === 'map' ? [[l.x, l.y], '?', '#e0c890', '#6e6450'] : [[l.x, l.y], '!', B.shop[l.pot].hp ? '#e05a4a' : '#5a80e0', '#5a5e6a']),
       ...(s.merchant ? [[[s.merchant.x, s.merchant.y], 'M', '#7ce0a0', '#3e7050']] : []),
       // Test 14: the captive merchant, and the waystone.
-      ...(s.captive && s.captive.who === 'miner' ? [[[s.captive.x, s.captive.y], 'N', '#ffd890', '#80704a']] : s.captive ? [[[s.captive.x, s.captive.y], s.captive.who === 'smith' ? 'F' : 'M', s.captive.who === 'smith' ? '#ffb060' : '#7ce0a0', s.captive.who === 'smith' ? '#80583a' : '#3e7050']] : []),
+      ...(s.captive && s.captive.who === 'alchemist' ? [[[s.captive.x, s.captive.y], 'A', '#a0f0b8', '#4e7859']] : s.captive && s.captive.who === 'miner' ? [[[s.captive.x, s.captive.y], 'N', '#ffd890', '#80704a']] : s.captive ? [[[s.captive.x, s.captive.y], s.captive.who === 'smith' ? 'F' : 'M', s.captive.who === 'smith' ? '#ffb060' : '#7ce0a0', s.captive.who === 'smith' ? '#80583a' : '#3e7050']] : []),
       ...(s.waystone ? [[s.waystone, '*', '#5ce0d0', '#2e7068']] : []),
       ...(s.shrine ? [[[s.shrine.x, s.shrine.y], '+', '#ffc8f4', '#80647c']] : [])];
     for (const [st, ch, on, off, always] of marks) {
@@ -1289,9 +1310,9 @@
     static: `Bursts on a tile, hitting it and everything touching it. Silence: the chance a monster it wakes cannot cry out. Shock: the chance a monster it hits loses its next action, and cannot cry out (other storm spells: ${Math.round(B.storm.shock * 100)}%).`,
     chain: `Strikes the first monster on its line, then jumps to a random monster within ${B.spells.chain.jumpRange} of the last, never the same one twice, at full damage. ${Math.round(B.storm.shock * 100)}% shock on each.`,
     blink: 'Its key or slot arms it; then click explored floor in a clear line. Monsters in the dark may be in the way.',
-    exploit: `Strikes the monster beside you with your weapon, through any armour. One weakness on it adds to the share (more do not): heavy or a boss, burning, chilled, crippled, frozen, kindled, shocked, and unaware (asleep, or it noticed you and has not acted yet: the move right after its "!"). A boss is never unaware.`,
+    exploit: `Strikes the monster beside you with your weapon, through any armour. Each weakness on it adds to the share, ${B.spells.exploit.debuffMax} at most: heavy or a boss, burning, chilled, crippled, frozen, kindled, shocked, and unaware (asleep, or it noticed you and has not acted yet: the move right after its "!"). A boss is never unaware, but it always has one weakness: cripple, burn or chill it for the other.`,
     hamstring: 'Strikes the monster beside you and cripples it: half speed (not on top of a chill), and a weakness Exploit counts. Works on bosses.',
-    stalk: 'Sleeping monsters notice you nearer (never one at your side; never a boss), and you dodge more, inside the 50% cap. Their rings shrink to show it.',
+    stalk: 'Sleeping monsters notice you nearer (never one at your side; never a boss), and you dodge more, on top of what Dexterity gives. Their rings shrink to show it.',
     mortar: `Lobbed over walls: aim at ground you have seen, or a monster you sense, at least ${B.spells.mortar.minRange} tiles away. The tile it lands on takes the full hit, the ring around it ${Math.round(B.spells.mortar.ring * 100)}%. Ignores ${Math.round(B.spells.mortar.bypass * 100)}% of armour.`,
     explosion: `Hits everything around you in a clear line (walls block it, the dark does not), less with distance: full beside you, half at the edge of its radius, evenly between. Throws each one straight back by its Push (${B.spells.explosion.pushHeavy} if heavy or a boss), the furthest first. Slam: one stopped by a wall, ice or another monster takes ${Math.round(B.spells.explosion.slam * 100)}% of its hit again, and so does the one it hit.`,
     aura: 'Every spell you cast, of any school, does more damage while it lasts (martial skills do not). The price is part of your mana pool, held back until it lapses; nothing is spent to cast it.',
@@ -1300,7 +1321,7 @@
     fireHeart: 'Fire spells cost less and do more damage while it lasts: the hits, and so the burns they set. The cut joins gear\'s Thrift, never past 90%. Burns already running stay as they were.',
     lightning: `Strikes every monster on its line, at full damage, to the end of its range; walls stop it. Grounded: a bolt that strikes only one monster puts all its charge into it, +${Math.round(B.spells.lightning.grounded * 100)}%. ${Math.round(B.storm.shock * 100)}% shock on each.`,
     tailwind: 'A step costs half a turn; casting and fighting do not change. A share of arrows and hexers\' bolts goes astray.',
-    leap: 'Leaps in a straight line toward the tile you aim at, as far as its range, and strikes the first monster it meets, as Exploit does: a weakness adds to the hit, armour is ignored. Walls, ice and monsters stop it; it never passes one. With nothing to strike it only moves you. It lands before a sleeper notices you, so the strike counts it unaware. Landing, every other monster beside you takes half its power (no weakness, armour ignored).',
+    leap: 'Leaps in a straight line toward the tile you aim at, as far as its range, and strikes the first monster it meets, as Exploit does: weaknesses add to the hit, armour is ignored. Walls, ice and monsters stop it; it never passes one. With nothing to strike it only moves you. It lands before a sleeper notices you, so the strike counts it unaware. Landing, every other monster beside you takes half its power (no weakness, armour ignored).',
     counter: 'While it lasts, every melee blow you dodge from a monster beside you is struck back, armour ignored. It adds no dodge of its own: Dexterity and Stalk decide how often. Arrows are not answered.',
     bridge: 'Strength counts as at least this share of your Intelligence, and Intelligence of your Strength, gear included: put your points and gear in one and both your weapon and your spells use it. The price is part of your mana pool, held back until it lapses; nothing is spent to cast it.',
     cloud: `A cloud over a tile you can see (your own included): each turn it strikes up to ${B.spells.cloud.strikes} different monsters under it (radius ${B.spells.cloud.radius}, 21 tiles), at random, once each, while you cast something else: a lone monster takes one strike a turn. One at a time: casting again moves it and renews it. No shock.`,
@@ -1349,7 +1370,7 @@
       : a === 'power' ? `${Math.round((p.power - p.spread) * X)}–${Math.round((p.power + p.spread) * X)}${p.shards ? ' a shard' : p.travel === 'cloud' ? ' a strike' : ''}`
       : a === 'astray' ? `${Math.round(p.astray * 100)}% of arrows`
       : a === 'turns' ? `${Math.round(p.turns)} turns`
-      : a === 'debuff' ? `+${Math.round(p.debuff * 100)}%${p.debuffMax === 1 ? ', one' : ' each'}`
+      : a === 'debuff' ? `+${Math.round(p.debuff * 100)}%${p.debuffMax === 1 ? ', one' : ` each, ${p.debuffMax} at most`}`
       : a === 'refund' ? (p.refund ? `+${p.refund} mana a kill` : 'none')
       : a === 'cripple' ? `${Math.round(p.cripple)} turns`
       : a === 'bypass' ? `ignores ${Math.round(Math.min(1, p.bypass) * 100)}%`
@@ -1415,6 +1436,7 @@
     const bf = H.buffs || {}, on = [];
     // A shrine's boons first: they outlast everything else here.
     for (const [k, n] of Object.entries((!camp && H.boons) || {})) on.push(`<div style="color:${B.shrine.boons[k].color}" title="${B.shrine.boons[k].note}">${B.shrine.boons[k].name} · <b>this floor${n > 1 ? ` and ${n === 2 ? 'the next' : `${n - 1} more`}` : ''}</b></div>`);
+    if (!camp && H.wards) on.push(`<div style="color:#a0f0b8" title="The alchemist's: until you leave this floor">Warded against ${Object.entries(H.wards).map(([c, v]) => `${c} +${Math.round(v * 100)}%`).join(', ')} · <b>this floor</b></div>`);
     if (bf.sense) on.push(`<div style="color:${B.spells.sense.color}">Sensing ${bf.sense.radius} · <b>${bf.sense.left}</b></div>`);
     if (bf.light) on.push(`<div style="color:${B.spells.ember.color}">Ember light +${bf.light.plus} · <b>${bf.light.left}</b></div>`);
     if (bf.stalk) on.push(`<div style="color:${B.spells.stalk.color}">Stalking: notice −${bf.stalk.cut}, dodge +${Math.round(bf.stalk.dodge * 100)}% · <b>${bf.stalk.left}</b></div>`);
@@ -1479,12 +1501,12 @@
     }
     // One slot a potion group (all the healing tiers): the count is the
     // group's, the label the pinned tier's, the tooltip every tier carried.
-    $('pots').view = Object.entries(B.shop).filter(([key, it]) => (it.kind === 'potion' || it.kind === 'scroll') && (!it.group || it.group === key)).map(([key, it]) => {
+    $('pots').view = Object.entries(B.shop).filter(([key, it]) => (it.kind === 'potion' || it.kind === 'scroll') && (!it.group || it.group === key) && (!it.ward || H.pack[key] > 0)).map(([key, it]) => {
       const tiers = it.group ? R.tiersOf(it.group) : [key], n = tiers.reduce((t, k) => t + (H.pack[k] || 0), 0), pin = it.group && potPin[it.group];
       // A pinned tier shows what it heals: by name, "Healing" (the 60) read
       // the same as the unpinned slot.
-      const label = it.kind === 'scroll' ? 'Mapping' : pin ? `+${B.shop[pin].hp} only` : it.group ? 'Healing' : it.name.split(' ')[0];
-      const tip = it.group ? `${tiers.filter((k) => H.pack[k] > 0).map((k) => `${B.shop[k].name} (${B.shop[k].note}): ${H.pack[k]}`).join('\n') || 'None carried.'}\n${pin ? `Drinks the ${B.shop[pin].name.toLowerCase()} while you have one.` : 'Drinks the smallest that covers the health you are missing, else the biggest.'} Right-click: ${pin ? 'the next, or back to that' : 'keep one tier'}.` : '';
+      const label = it.label || (it.kind === 'scroll') && 'Mapping' || (pin ? `+${B.shop[pin].hp} only` : it.group ? 'Healing' : it.name.split(' ')[0]);
+      const tip = it.group ? `${tiers.filter((k) => H.pack[k] > 0).map((k) => `${B.shop[k].name} (${B.shop[k].note}): ${H.pack[k]}`).join('\n') || 'None carried.'}\n${pin ? `Drinks the ${B.shop[pin].name.toLowerCase()} while you have one.` : 'Drinks the smallest that covers the health you are missing, else the biggest.'} Right-click: ${pin ? 'the next, or back to that' : 'keep one tier'}.` : it.ward ? `${it.name}: ${it.note}` : '';
       return `<button data-do="quaff" data-v="${key}" class="slot pot" ${tip ? `title="${tip}"` : ''} ${n > 0 && !s.over && !camp ? '' : 'disabled'}><span class="key">${it.key.toUpperCase()}</span><span class="nm">${label}</span><b>×${pin ? H.pack[pin] || 0 : n}</b></button>`;
     }).join('');
     // The hovered slot's card, above the bars.
@@ -1647,11 +1669,11 @@
       row('Mana', `${Math.round(D.mp)}`, parts([['base', B.hero.mp], ['Wisdom' + gearSt('wis'), Math.round(D.mp - B.hero.mp - (K.mp || 0))], ['gear', K.mp]])
         + ` · regen ${per(D.mpRegen)} a turn in a fight, +${Math.round(B.hero.mpRest * 100)}% out of one`),
       row('Speed', `x${per(D.speed)}`, `actions a turn · Haste ${D.haste} (gear), x${per(1 + B.stats.curves.speed.max)} at most`),
-      row('Dodge', K.noDodge ? 'none' : `${Math.round(R.dodgeOf(H) * 100)}%`, K.noDodge ? 'plate is worn' : `Dexterity ${st.dex || 0}${gearSt('dex')}, each point worth less, never ${Math.round(B.stats.curves.dodge.max * 100)}%${H.buffs && H.buffs.stalk ? ' · Stalk included' : ''}; ${Math.round(B.stats.dodgeCap * 100)}% at most`),
+      row('Dodge', K.noDodge ? 'none' : `${Math.round(R.dodgeOf(H) * 100)}%`, K.noDodge ? 'plate is worn' : `Dexterity ${st.dex || 0}${gearSt('dex')}, each point worth less, never reaching ${Math.round(B.stats.curves.dodge.max * 100)}% by itself${H.buffs && H.buffs.stalk ? ` · Stalk +${Math.round(H.buffs.stalk.dodge * 100)}% on top` : ''}`),
       row('Weapon', `${D.melee} a hit`, `(${B.hero.melee} base${K.melee ? ` + staff ${K.melee}` : ''}) x ${per(1 + D.meleeX)}: Strength ${st.str || 0}${gearSt('str')} +${Math.round((st.str || 0) * B.stats.per.str.meleeX * 100)}%${K.meleeX ? `, Keen +${Math.round(K.meleeX * 100)}%` : ''}`),
     ];
     // A martial skill's hit: its share of the weapon, with no weakness and
-    // with the most it counts (Exploit: one, since 2026-12-17).
+    // with the most it counts (Exploit: two, since 2026-12-23).
     for (const k of castable().filter((x) => B.spells[x].martial && B.spells[x].kind === 'attack')) {
       const sp = R.spell(mastery, k), at = (w) => Math.round(D.melee * (sp.power + (sp.debuff || 0) * w));
       const most = sp.debuffMax != null ? sp.debuffMax : 2, wk = `${most} weakness${most === 1 ? '' : 'es'}`;
@@ -1778,13 +1800,15 @@
     for (const d of B.dungeons.order.filter((x) => x !== 'trial' && dungeonOpen(x) && DG(x).boss)) {
       const D = DG(d), bossT = B.monsters[D.boss.k], S = D.prize && B.schools[D.prize];
       for (const [dp, who] of Object.entries(D.captives || {})) if (who === 'smith') q.push({ done: rescued('smith'), name: 'Free the Blacksmith', what: `The ${D.name} hold him on depth ${dp}, forging their blades. Reach him.`,
-        reward: `Five more heirloom places, bought with experience (${B.items.heirloom.smith.join(', ')}), and his forge in town: reforge an affix of a rare or an epic, and break epics into the ingots it takes.` });
+        reward: `Five more heirloom places, bought with experience (${B.items.heirloom.smith.join(', ')}), and his forge in town: reforge the affixes of a rare or an epic, and break epics into the ingots it takes.` });
+      else if (who === 'alchemist') q.push({ done: rescued('alchemist'), name: 'Free the alchemist', what: `Held in a den on depth ${dp} of the ${D.name}, with its guards asleep all round. There is a door on either side.`,
+        reward: `Potions in town that raise your fire, cold or storm resistance by ${Math.round(B.shop.wardFire.resist * 100)}% for as long as you stay on a floor.` });
       else if (who === 'miner') q.push({ done: rescued('miner'), name: 'Find the lost miner', what: `The smith knew a crew who never came up from the ${D.name}. One of them left a light on depth ${dp}.`,
         reward: `Bigger packs for every hero of your line: ${B.items.bag + B.items.sack} places in the bag, not ${B.items.bag}.` });
       const he = bossT.they || 'he', El = D.bossDrop && B.schools[D.bossDrop].name.toLowerCase();
-      q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.throws ? `${he[0].toUpperCase() + he.slice(1)} hurls fire as far as ${bossT.throws} tiles, so running won't help: use walls; ` : bossT.dives ? `${he[0].toUpperCase() + he.slice(1)} spends half the fight under the floor, where nothing reaches ${he === 'it' ? 'it' : 'them'}, and comes up under you: strike while you can, and get off cracked ground; ` : bossT.leap ? `${he[0].toUpperCase() + he.slice(1)} leaps to you from ${bossT.leap.range} tiles away and strikes as he lands, so distance won't help for long; ` : bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${he} does not wait alone.`,
+      q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.throws ? `${he[0].toUpperCase() + he.slice(1)} hurls fire as far as ${bossT.throws} tiles, so running won't help: use walls; ` : bossT.dives ? `${he[0].toUpperCase() + he.slice(1)} spends half the fight under the floor, where nothing reaches ${he === 'it' ? 'it' : 'them'}, and comes up under you: strike while you can, and get off cracked ground; ` : bossT.opens ? `His room has four cells in it, and he opens them on you one after another. Open them yourself first, or be quick; ` : bossT.leap ? `${he[0].toUpperCase() + he.slice(1)} leaps to you from ${bossT.leap.range} tiles away and strikes as he lands, so distance won't help for long; ` : bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${bossT.opens ? 'he notices late.' : `${he} does not wait alone.`}`,
         reward: D.prize ? `${S ? S.book : 'A book'}: a taboo school, sold nowhere. The way out opens where he falls.` : D.frees === 'loremaster' ? 'The Loremaster, freed: books, and what your line was never told. The way out opens where he falls.'
-          : D.bossDrop ? `Every time ${he} falls, a piece against the ${El}: ${El} resistance on a rare, or ${El} Pierce on an epic. The way out opens where ${he} falls.` : d === 'mines' ? `${B.items.heirloom.mines.length} more heirloom places, bought with experience (${B.items.heirloom.mines.join(', ')}). ${D.bossIngots} ingots every time ${he} falls. The way out opens where ${he} falls.` : `The way out opens where ${he} falls.` });
+          : D.bossDrop ? `Every time ${he} falls, a piece against the ${El}: ${El} resistance on a rare, or ${El} Pierce on an epic. The way out opens where ${he} falls.` : d === 'mines' ? `${B.items.heirloom.mines.length} more heirloom places, bought with experience (${B.items.heirloom.mines.join(', ')}). ${D.bossIngots} ingots every time ${he} falls. The way out opens where ${he} falls.` : d === 'eastWing' ? `The key to the alchemist's cabinet: a potion for all three elements at once, sold in town once they are free. The way out opens where ${he} falls.` : `The way out opens where ${he} falls.` });
     }
     if (pack) {
       const T = B.monsters[pack.killer], P = pack;
@@ -1959,7 +1983,7 @@
         <button data-do="salvage" data-v="${i}" data-item="bag:${i}">Salvage: ${ing(R.salvageOf(it))}</button></div>`).join('');
     const S = B.items.forge.salvage, rc = B.items.forge.reforge;
     // Reforge rows: a pending try's offers first, then every rare and epic
-    // with a button on each affix it may still rework.
+    // with a button on each affix.
     // Each piece also lists what its slot can roll, the ones it lacks being
     // what a try's other offers come from, and marks (⚠) an affix the slot
     // no longer rolls (found before the slot rules of 2026-12-16): reforged
@@ -1979,7 +2003,7 @@
       const tip = `A try offers this rerolled, and ${B.items.forge.offers} of: ${lacks.join(', ')}.`;
       return head + `<div class="small" style="margin:2px 0 6px 12px">` + it.affixes.map((x) => {
         const ok = R.canReforge(it, x.a), mark = gone(x.a) ? '⚠ ' : '';
-        return ok ? `<button data-do="reforge" data-v="${ref}|${x.a}" title="${tip}${gone(x.a) ? ' ' + lost(x.a) : ''}" ${ingots >= rc ? '' : 'disabled'}>${mark}${it.forged === x.a ? '⚒ ' : ''}${affixLine(x.a, x.v)}</button>`
+        return ok ? `<button data-do="reforge" data-v="${ref}|${x.a}" title="${tip}${gone(x.a) ? ' ' + lost(x.a) : ''}" ${ingots >= rc ? '' : 'disabled'}>${mark}${affixLine(x.a, x.v)}</button>`
           : `<span class="muted" style="margin-right:8px">${mark}${affixLine(x.a, x.v)}</span>`;
       }).join(' ')
         + `<div class="muted" style="margin-top:3px">A ${slot} can roll: ${can.map((a) => it.affixes.some((x) => x.a === a) ? `<b>${affixName(a)}</b>` : affixName(a)).join(', ')}. Bold: on it now; the rest are what a try can offer.</div>`
@@ -1988,25 +2012,29 @@
     }).join('');
     return `<h3 style="color:#ffb060">The smith's forge</h3>
       <div class="muted">"Bring me something close to right and I'll make it right." Ingots <b>${ingots}</b> (the smith keeps them for your line).</div>
-      <h3 style="color:#ffb060;margin-top:10px">Reforge one affix · ${ing(B.items.forge.reforge)} a try</h3>
-      <div class="muted small">Rares and epics. A try offers that affix rerolled and ${B.items.forge.offers} others the piece lacks; take one or keep what was there. After the first, only that affix (⚒) can be reforged on the piece. Never an epic's signature.</div>
+      <h3 style="color:#ffb060;margin-top:10px">Reforge · ${ing(B.items.forge.reforge)} a try</h3>
+      <div class="muted small">Rares and epics. Click an affix to try it: you are offered it rerolled and ${B.items.forge.offers} others the piece lacks; take one or keep what was there. Any affix, as often as you have the ingots. It rolls at the depth the piece was found. Never an epic's signature.</div>
       ${forgeRows || '<div class="muted">No rare or epic worn, carried or in the chest.</div>'}
       <h3 style="color:#ffb060;margin-top:10px">Salvage · an epic, ${ing(S.epic)}</h3>
       ${salv || '<div class="muted">No epic in your bag (heirlooms are never salvaged: take the ★ off first).</div>'}`;
   }
   function shopHtml() {
     const H = s.hero;
+    let ware;
     // Gear sold is plain, depth 1: hover it to compare (data-item shop:).
     const sells = H.bag.map((it, i) => `<div class="row"><span data-item="bag:${i}" class="shopitem" style="color:${B.items.rarity[it.rarity].color}">${it.name}</span>
       <button data-do="sell" data-v="${i}" data-item="bag:${i}">Sell: ${R.sellPrice(it, H)}</button></div>`).join('');
     return `<h3 style="color:#7ce0a0">The merchant's wares</h3>
-      ${Object.entries(B.shop).filter(([, it]) => it.sold !== false && (!it.from || it.from <= deepest())).map(([key, it]) => {
+      ${Object.entries(B.shop).filter(([, it]) => it.sold !== false && !it.by && (!it.from || it.from <= deepest())).map(ware = ([key, it]) => {
         const p = R.priceOf(key, H), gear = it.kind === 'gear', b = gear && B.items.bases[key];
         const what = !gear ? `${it.note} (you have ${H.pack[key] || 0})`
           : `armour ${b.armour} (${cutPct(b.armour)}% alone on depth ${fightDepth()})${b.flat ? `, ${b.flat} off every hit` : ''}${b.spellCost ? `, spells +${b.spellCost} mana` : ''}${b.noDodge ? ', no dodge' : ''}; ${B.items.slotNames[b.slot].toLowerCase()}`;
         return `<div class="row"><span ${gear ? `data-item="shop:${key}" class="shopitem"` : ''}><b>${R.shopName(key)}</b><br><span class="muted">${what}</span></span>
           <button data-do="buy" data-v="${key}" ${gear ? `data-item="shop:${key}"` : ''} ${H.gold >= p ? '' : 'disabled'}>${p} gold</button></div>`;
       }).join('')}
+      ${camp && rescued('alchemist') ? `<h3 style="color:#a0f0b8;margin-top:10px">The alchemist's bottles</h3>
+      ${Object.entries(B.shop).filter(([, it]) => it.by === 'alchemist' && (!it.after || cleared(it.after))).map(ware).join('')}
+      <div class="muted small">"Drink it before you need it, not after. It lasts until you leave the floor."</div>` : ''}
       <h3 style="color:#7ce0a0;margin-top:10px">He buys · ${B.items.sell * 100}% of worth</h3>
       ${sells || '<div class="muted">Your bag is empty.</div>'}
       <h3 style="color:#7ce0a0;margin-top:10px">Spell books</h3>

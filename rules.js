@@ -44,7 +44,11 @@
   const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const N8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
-  const wall = (s, x, y) => x < 0 || y < 0 || x >= s.w || y >= s.h || s.walls[y * s.w + x] === 1;
+  // s.walls: 0 floor, 1 rock, 2 a shut door (the Prison, 2026-12-23). A shut
+  // door is a wall to every rule: sight, spells, pushes, a leap's landing.
+  // Only finding a way (dist) and a monster's step know that it opens.
+  const wall = (s, x, y) => x < 0 || y < 0 || x >= s.w || y >= s.h || s.walls[y * s.w + x] !== 0;
+  const shutAt = (s, x, y) => x >= 0 && y >= 0 && x < s.w && y < s.h && s.walls[y * s.w + x] === 2;
   const monAt = (s, x, y) => s.mons.find((m) => m.x === x && m.y === y);
   // Frozen Field's blocks (s.ice: { x, y, left, hits }): stop movement,
   // never sight or a spell.
@@ -80,15 +84,16 @@
     return true;
   }
 
-  // Steps from (x, y) to every tile, walls only.
-  function dist(s, x, y) {
+  // Steps from (x, y) to every tile, walls only. A shut door is a way
+  // through, unless `shut`: the way for whoever would not open one.
+  function dist(s, x, y, shut) {
     const d = new Array(s.w * s.h).fill(Infinity), q = [[x, y]];
     d[y * s.w + x] = 0;
     for (let qi = 0; qi < q.length; qi++) {
       const [cx, cy] = q[qi];
       for (const [dx, dy] of N8) {
         const nx = cx + dx, ny = cy + dy;
-        if (wall(s, nx, ny) || d[ny * s.w + nx] !== Infinity) continue;
+        if ((wall(s, nx, ny) && (shut || !shutAt(s, nx, ny))) || d[ny * s.w + nx] !== Infinity) continue;
         d[ny * s.w + nx] = d[cy * s.w + cx] + 1;
         q.push([nx, ny]);
       }
@@ -304,7 +309,7 @@
     // The weapon's damage is its base, not grown with depth (2026-12-17).
     if (b.melee) m.melee = b.melee;
     if (b.mp) m.mp = Math.round(b.mp * g);
-    if (b.flat) m.flat = b.flat;
+    if (b.flat) m.flat = Math.round(b.flat * (1 + I.flatGrow * (it.depth - 1)));
     if (b.spellCost) m.spellCost = b.spellCost;
     if (b.noDodge) m.noDodge = true;
     // An affix's max holds for items already found too (a save's 85% helm
@@ -355,6 +360,7 @@
     for (const it of list || []) {
       if (!it || !it.affixes || !I.bases[it.base]) continue;
       rescale(it);
+      delete it.forged; // the old one-affix lock, on pieces reforged before 2026-12-24
       const kept = it.affixes.filter((x) => I.affixes[x.a]);
       if (kept.length < it.affixes.length) {
         it.affixes = kept;
@@ -411,13 +417,13 @@
   // (Tom, 2026-12-17): it took the reason to look for new gear.
   const salvageOf = (it) => (it && I.forge.salvage[it.rarity]) || 0;
   // Reforging (2026-12-17): rares and epics only (a magic item's name is
-  // its affixes, and it is never near-perfect). `it.forged` is the affix
-  // the item is locked to once reforged; `it.reforge` holds a paid try's
-  // offers until one is taken or the old kept, so leaving the page cannot
-  // roll them again for free.
+  // its affixes, and it is never near-perfect). Any affix, as often as
+  // the ingots last: a piece was locked to the first one reforged until
+  // 2026-12-24 (balance.js forge). `it.reforge` holds a paid try's offers
+  // until one is taken or the old kept, so leaving the page cannot roll
+  // them again for free; until then nothing else on the piece can be tried.
   const reforgeable = (it) => !!it && (it.rarity === 'rare' || it.rarity === 'epic');
-  const canReforge = (it, a) => reforgeable(it) && !it.reforge && it.affixes.some((x) => x.a === a)
-    && (!it.forged || it.forged === a || !it.affixes.some((x) => x.a === it.forged));
+  const canReforge = (it, a) => reforgeable(it) && !it.reforge && it.affixes.some((x) => x.a === a);
   // Every affix a piece's base can roll (its slot, and armour if it needs
   // it): what a reforge's offers draw from, and what the forge page lists
   // (Tom, 2026-12-17, reforging away a damage affix a helm no longer rolls:
@@ -439,17 +445,16 @@
     it.reforge = { a, offers: reforgeOffers(r, it, a) };
     return true;
   }
-  // n: which offer to take; anything else keeps the old affix. Either way
-  // the item is locked to whatever now sits in that place.
+  // n: which offer to take; anything else keeps the old affix. Returns the
+  // affix now in that place.
   function takeReforge(it, n) {
     const p = it && it.reforge;
     if (!p) return null;
     const i = it.affixes.findIndex((x) => x.a === p.a), o = p.offers[n];
     if (o && i >= 0) it.affixes[i] = { a: o.a, v: o.v };
-    it.forged = o && i >= 0 ? o.a : p.a;
     delete it.reforge;
     it.mods = itemMods(it);
-    return it.forged;
+    return o && i >= 0 ? o.a : p.a;
   }
   // What an item is worth, and what the merchant pays for it.
   const valueOf = (it) => Math.round(I.bases[it.base].price * I.rarity[it.rarity].x * (1 + I.valueGrow * (it.depth - 1)));
@@ -465,6 +470,8 @@
     }
     // The Elements (resAll) adds to each element's resistance, inside the cap.
     if (out.resAll) for (const k of Object.values(RES)) out[k] = (out[k] || 0) + out.resAll;
+    // The alchemist's potions, by element, until you leave the floor.
+    for (const [c, v] of Object.entries((H && H.wards) || {})) out[RES[c]] = (out[RES[c]] || 0) + v;
     for (const k of Object.values(RES)) if (out[k]) out[k] = +Math.min(I.resistCap, out[k]).toFixed(2);
     if (out.light) out.light = Math.min(I.lightCap, out.light);
     for (const sc of B.schools.order) if (out[sc + 'Thrift']) out[sc + 'Thrift'] = Math.min(I.signatures.thrift.cap, out[sc + 'Thrift']);
@@ -645,11 +652,11 @@
   // how much of the armour's cut the hit meets (storm's, half: balance.js
   // elements.bare).
   // H.rust: what the rust mites have eaten of it.
-  function afterArmour(H, dmg, depth = 1, share = 1) {
-    const K = kit(H);
-    share *= 1 - (H.rust || 0);
-    return Math.max(B.armour.minHit, Math.round(dmg * (1 - armourCut(K.armour, depth) * share)) - K.flat);
-  }
+  const pastArmour = (H, dmg, depth, share) => Math.round(dmg * (1 - armourCut(kit(H).armour, depth) * share * (1 - (H.rust || 0))));
+  const afterArmour = (H, dmg, depth = 1, share = 1) => Math.max(B.armour.minHit, pastArmour(H, dmg, depth, share) - kit(H).flat);
+  // What the flat part (the buckler's block) took of that hit, for the log:
+  // less than its number when little got past the armour.
+  const blockTook = (H, dmg, depth = 1, share = 1) => Math.max(0, pastArmour(H, dmg, depth, share) - afterArmour(H, dmg, depth, share));
   // A spell's mana cost as cast, heavy armour included.
   // An epic's thrift takes its share off the spell's own cost first.
   // Fire Heart (fire II): its buff, if running.
@@ -713,7 +720,7 @@
   // arrival at that depth, since a level is built fresh each visit.
   function placePack(s, pk) {
     const H = s.hero, r = s.rand, here = s.roomOf[H.y * s.w + H.x];
-    const ids = s.rooms.map((_, i) => i).filter((i) => i !== here && !(s.merchant && s.merchant.room === i));
+    const ids = s.rooms.map((_, i) => i).filter((i) => i !== here && !(s.merchant && s.merchant.room === i) && !s.rooms[i].den && !s.rooms[i].vault && !s.rooms[i].shut);
     const room = s.rooms[ids.length ? ids[Math.floor(r() * ids.length)] : 0];
     const taken = (x, y) => wall(s, x, y) || monAt(s, x, y) || (x === H.x && y === H.y) || (s.merchant && s.merchant.x === x && s.merchant.y === y)
       || (s.captive && s.captive.x === x && s.captive.y === y)
@@ -781,7 +788,10 @@
   // the one road there (Tom: "it may be too predictable").
   function webFloor(r, L, lit) {
     const { w, h } = L, walls = new Uint8Array(w * h).fill(1), roomOf = new Int16Array(w * h).fill(-1), rooms = [];
-    const want = ri(r, L.rooms[0], L.rooms[1]);
+    const want = ri(r, L.rooms[0], L.rooms[1]), doors = [];
+    // A room of a set size, for a den or the Keymaster: placed first, while
+    // there is space for it, and furnished once the hallways are dug.
+    if (L.piece) { const [rw, rh] = PIECES[L.piece]; rooms.push({ x: ri(r, 2, w - rw - 3), y: ri(r, 2, h - rh - 3), w: rw, h: rh, lit: true, [L.piece === 'vault' ? 'vault' : 'den']: true }); }
     for (let a = 0; a < Math.max(300, 40 * want) && rooms.length < want; a++) {
       const rw = ri(r, L.roomW[0], L.roomW[1]), rh = ri(r, L.roomH[0], L.roomH[1]);
       const x = ri(r, 1, w - rw - 1), y = ri(r, 1, h - rh - 1);
@@ -814,7 +824,73 @@
     }
     const near = spare.slice(0, rooms.length);
     for (let k = Math.max(1, Math.round(rooms.length * B.layouts.web.loops)); k > 0 && near.length; k--) { const [i, j] = near.splice(ri(r, 0, near.length - 1), 1)[0]; dig(rooms[i], rooms[j]); }
-    return { walls, roomOf, rooms };
+    if (L.piece) furnish(r, L.piece, { w, h, walls, roomOf, rooms, doors });
+    return { walls, roomOf, rooms, doors };
+  }
+  // The set pieces, inside sizes: a den's room (13 x 9, a walk one tile wide
+  // round a chamber), the checkerboard's, and the Keymaster's (19 x 13, a
+  // cell of 5 x 3 in each corner). A hallway aims at a room's middle row or
+  // column, and these are laid over whatever was dug through them: a floor
+  // cut in two by that is thrown away and made again (newLevel).
+  const PIECES = { den: [13, 9], checker: [13, 9], vault: [19, 13] };
+  function furnish(r, kind, g) {
+    const { w, walls, roomOf, rooms, doors } = g, o = rooms[0], at = (x, y) => y * w + x;
+    // A room of its own inside: walls round it, and its doors, shut.
+    const box = (b, ds) => {
+      const n = rooms.push({ ...b, lit: true, shut: true }) - 1;
+      for (let y = b.y - 1; y <= b.y + b.h; y++) for (let x = b.x - 1; x <= b.x + b.w; x++) {
+        const inn = x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h;
+        walls[at(x, y)] = inn ? 0 : 1; if (inn) roomOf[at(x, y)] = n;
+      }
+      for (const [x, y] of ds) { walls[at(x, y)] = 2; doors.push({ x, y, room: n }); }
+    };
+    if (kind === 'checker') { for (let y = 0; y < 7; y++) for (let x = 0; x < 11; x++) if ((x + y) % 2) walls[at(o.x + 1 + x, o.y + 1 + y)] = 1; }
+    else if (kind === 'den') {
+      const b = { x: o.x + 2, y: o.y + 2, w: 9, h: 5, den: true };
+      box(b, r() < 0.5 ? [[b.x - 1, b.y + ri(r, 1, 3)], [b.x + 9, b.y + ri(r, 1, 3)]] : [[b.x + ri(r, 2, 6), b.y - 1], [b.x + ri(r, 2, 6), b.y + 5]]);
+    } else for (const [x, y] of [[0, 0], [14, 0], [0, 10], [14, 10]]) {
+      // Its door at the outer end, as far from the middle as it can be.
+      box({ x: o.x + x, y: o.y + y, w: 5, h: 3, vault: true, cell: true }, [[o.x + x + (x ? 3 : 1), o.y + (y ? 9 : 3)]]);
+    }
+  }
+  // Cell blocks (the Prison): three long halls, cells above and below each,
+  // joined by passages. You arrive where a passage meets a hall. The halls
+  // are lit (`lamps`), as a village's ground is by day; a cell is as dark as
+  // any room of its depth. `rooms` are the cells; `halls` hold only monsters.
+  function cellFloor(r, L, lit) {
+    const V = B.layouts.cells, { w, h } = L, at = (x, y) => y * w + x;
+    const walls = new Uint8Array(w * h).fill(1), roomOf = new Int16Array(w * h).fill(-1), rooms = [], halls = [], doors = [];
+    const pass = [ri(r, 3, 12), ri(r, 32, w - 34), ri(r, w - 15, w - 5)], gate = (x) => x >= pass[0] && x <= pass[2] + 1;
+    for (let u = 0; u < 3; u++) {
+      const y0 = 2 + u * 18;
+      halls.push({ x: pass[0], y: y0 + 6, w: pass[2] + 2 - pass[0], h: 3 });
+      for (const top of [true, false]) {
+        const y = top ? y0 : y0 + 10, door = top ? y0 + 5 : y0 + 9;
+        let last = null;
+        for (let x = 2; ;) {
+          const cw = ri(r, ...V.wide);
+          if (x + cw > w - 2) break;
+          // A passage to the next hall goes between two cells.
+          const hit = pass.find((p) => x <= p + 2 && x + cw >= p && (top ? u > 0 : u < 2));
+          if (hit != null) { x = hit + 3; last = null; continue; }
+          if (!gate(x + Math.floor(cw / 2)) || r() < V.sealed) { x += cw + 1; last = null; continue; }
+          const o = { x, y, w: cw, h: 5, lit: r() < lit }, n = rooms.push(o) - 1, ds = [];
+          for (let j = y; j < y + 5; j++) for (let i = x; i < x + cw; i++) { walls[at(i, j)] = 0; roomOf[at(i, j)] = n; }
+          for (let i = x; i < x + cw; i++) if (gate(i)) ds.push(i);
+          const dx = ds[ri(r, 0, ds.length - 1)];
+          walls[at(dx, door)] = 0; doors.push({ x: dx, y: door, room: n });
+          if (last && r() < V.knocked) { walls[at(x - 1, y + ri(r, 1, 3))] = 0; last.knocked = o.knocked = true; }
+          last = o; x += cw + 1;
+        }
+      }
+    }
+    for (const q of halls) for (let y = q.y; y < q.y + 3; y++) for (let x = q.x; x < q.x + q.w; x++) walls[at(x, y)] = 0;
+    for (const p of pass) for (let y = halls[0].y; y < halls[2].y + 3; y++) for (const x of [p, p + 1]) walls[at(x, y)] = 0;
+    const start = { x: pass[ri(r, 0, 2)], y: halls[ri(r, 0, 2)].y + 1, w: 1, h: 1 };
+    // Whose doors are shut: never one with a hole in its wall.
+    const pool = doors.filter((q) => !rooms[q.room].knocked);
+    for (let n = ri(r, ...V.shut); n > 0 && pool.length; n--) { const [q] = pool.splice(ri(r, 0, pool.length - 1), 1); walls[at(q.x, q.y)] = 2; rooms[q.room].shut = true; }
+    return { walls, roomOf, rooms, start, halls, doors: doors.filter((q) => rooms[q.room].shut), lamps: true };
   }
   // A cave: grown, not dug (each tile takes after its neighbours, a few
   // times over), so no rooms and no doors. Its `rooms` are chambers: spots
@@ -928,7 +1004,7 @@
     }
     return { walls, roomOf, rooms, start, camps, trees, day: true };
   }
-  const FLOORS = { web: webFloor, caves: caveFloor, villages: (r, L) => villageFloor(r, L, false), round: (r, L) => villageFloor(r, L, true) };
+  const FLOORS = { web: webFloor, caves: caveFloor, cells: cellFloor, villages: (r, L) => villageFloor(r, L, false), round: (r, L) => villageFloor(r, L, true) };
   // The style of a floor: drawn by the dungeon's weights, a web where it
   // names none. A boss's floor is a web: every boss was tuned in a room.
   function styleOf(r, dg, depth) {
@@ -948,6 +1024,7 @@
   // One floor less on every boon, as you leave a floor; what it says.
   function fadeBoons(H) {
     const ev = [];
+    if (H.wards) { delete H.wards; ev.push({ t: 'muted', msg: 'What the alchemist brewed wears off.' }); }
     for (const k of Object.keys(H.boons || {})) if (--H.boons[k] <= 0) { delete H.boons[k]; ev.push({ t: 'muted', msg: `The shrine's ${B.shrine.boons[k].name} leaves you.` }); }
     return ev;
   }
@@ -970,7 +1047,13 @@
   //     level's up stairs lead to it; layout, a style by name (the tests).
   function newLevel(seed, depth, mastery, hero = freshHero(), run = freshRun(), arrive = 'up', opts = {}) {
     const id = B.dungeons[opts.dungeon] ? opts.dungeon : 'trial', dg = DG(id), r = rng(seed), L = { ...B.level, ...(dg.level || {}) }, { w, h } = L;
-    const layout = FLOORS[opts.layout] ? opts.layout : styleOf(r, dg, depth), cave = layout === 'caves', village = layout === 'villages' || layout === 'round', V = B.layouts.villages;
+    // Someone held in a den (the Prison's alchemist) makes their floor a web.
+    const held = dg.dens && depth < dg.bottom && dg.captives && dg.captives[depth] && !(opts.rescued || {})[dg.captives[depth]];
+    const layout = FLOORS[opts.layout] ? opts.layout : held ? 'web' : styleOf(r, dg, depth), cave = layout === 'caves', village = layout === 'villages' || layout === 'round', V = B.layouts.villages;
+    const block = layout === 'cells', K = B.layouts.cells;
+    if (dg.dens && layout === 'web') L.piece = depth >= dg.bottom ? 'vault' : opts.piece || (held || r() >= B.den.checker ? 'den' : 'checker');
+    // The rooms anything may be put in: not a den, nor the Keymaster's cells.
+    const plain = (o) => !o.den && !(o.vault && o.cell);
     for (let tries = 0; tries < 200; tries++) {
       const made = FLOORS[layout](r, L, litChance(depth));
       if (!made) continue;
@@ -980,14 +1063,18 @@
         stairs: { up: null, down: null }, seen: new Uint8Array(w * h), vis: new Uint8Array(w * h), rand: rng(seed ^ 0x9e3779b9),
       };
       if (village) { s.day = true; s.trees = made.trees; }
+      if (made.lamps) s.lamps = true;
+      if (made.doors && made.doors.length) s.doors = made.doors;
       // Arrival: any room, or a village's border. The way down: any of those
       // most of the way to the farthest, so the farthest corner is a guess
       // and not an answer. A village's is in a hall, always, or a floor
       // could be crossed without a door opened.
-      const start = made.start || rooms[ri(r, 0, rooms.length - 1)], sm = mid(start), d = dist(s, sm[0], sm[1]), walk = (o) => d[mid(o)[1] * w + mid(o)[0]];
+      // In the Prison, never a den, and never a shut cell.
+      const open = rooms.filter((o) => plain(o) && !o.shut && !o.vault), start = made.start || open[ri(r, 0, open.length - 1)], sm = mid(start), d = dist(s, sm[0], sm[1]), walk = (o) => d[mid(o)[1] * w + mid(o)[0]];
       const away = rooms.filter((o) => o !== start), top = Math.max(...away.map(walk));
       if (!isFinite(top)) continue;
-      const fars = away.filter((o) => walk(o) >= (village ? V.far : B.layouts.far) * top), far = fars[ri(r, 0, fars.length - 1)];
+      const fars = away.filter((o) => plain(o) && !o.shut && walk(o) >= (village ? V.far : B.layouts.far) * top), far = L.piece === 'vault' ? rooms[0] : fars[ri(r, 0, fars.length - 1)];
+      if (!far) continue;
       // A floor tile of a room (a chamber's box has rock in it; a round
       // hall's corners are outside, and a camp is never in one).
       const own = (o, i) => !walls[i] && (!village || roomOf[i] === rooms.indexOf(o));
@@ -997,14 +1084,14 @@
       // nothing, with the boss in that room, whose death opens it.
       const bottom = depth >= dg.bottom, bossRoom = bottom && dg.boss ? far : null;
       if (!bottom) s.stairs.down = inside(far);
-      else if (bossRoom) s.bossAt = inside(far);
+      else if (bossRoom) s.bossAt = far.vault ? mid(far) : inside(far);
       else if (dg.end === 'captive' && opts.captive) { const [cx_, cy_] = inside(far); s.captive = { x: cx_, y: cy_, who: 'merchant' }; }
       else s.portal = inside(far);
       // Up stairs: back a level; on the top level, to town once there is one.
       if (depth > dg.top || opts.town) s.stairs.up = sm;
       // The merchant: a room of his own, neither the arrival room nor the
       // stairs room, so he is a stop on the way and not the way itself.
-      const sideRooms = rooms.filter((o) => o !== start && o !== far && isFinite(d[mid(o)[1] * w + mid(o)[0]]));
+      const sideRooms = rooms.filter((o) => o !== start && o !== far && plain(o) && !o.shut && isFinite(d[mid(o)[1] * w + mid(o)[0]]));
       if (dg.merchant.includes(depth) && sideRooms.length) {
         // A corner: corridors run through rooms' middles, never their corners.
         const room = sideRooms[ri(r, 0, sideRooms.length - 1)], mx = room.x, my = room.y;
@@ -1022,7 +1109,9 @@
       // corner of a side room, not the merchant's or the waystone's, until
       // the line has reached them once.
       const who = dg.captives && dg.captives[depth];
-      if (who && !(opts.rescued || {})[who]) {
+      // In a den, the chamber's middle, among its company.
+      if (who && held) { const [x, y] = mid(rooms.find((o) => o.den && o.shut)); s.captive = { x, y, who }; }
+      else if (who && !(opts.rescued || {})[who]) {
         const inRoom = (o, p) => p && p[0] >= o.x && p[0] < o.x + o.w && p[1] >= o.y && p[1] < o.y + o.h;
         const cr = sideRooms.filter((o) => !(s.merchant && rooms.indexOf(o) === s.merchant.room) && !inRoom(o, s.waystone));
         const room = cr.length ? cr[ri(r, 0, cr.length - 1)] : sideRooms[0] || far;
@@ -1058,10 +1147,10 @@
       // None in a cave or a village: the ground kept clear there is wider
       // than where you arrive, so its share would be drawn and then lost (a
       // quarter of the Abyss's monsters, measured).
-      const startChance = !cave && !village && depth > B.spawn.safeUntil ? Math.min(B.spawn.startRoomMax, B.spawn.startRoom * (depth - B.spawn.safeUntil)) / L.monsters : 0;
+      const startChance = !cave && !village && !block && depth > B.spawn.safeUntil ? Math.min(B.spawn.startRoomMax, B.spawn.startRoom * (depth - B.spawn.safeUntil)) / L.monsters : 0;
       const n = Math.round((B.spawn.base + B.spawn.per * depth) * L.monsters);
       // No walls round where you arrive in a cave: more ground kept clear.
-      const berth = cave ? B.layouts.caves.berth : village ? V.berth : 3;
+      const berth = cave ? B.layouts.caves.berth : village ? V.berth : block ? K.berth : 3;
       const clear = (x, y) => !monAt(s, x, y) && !(x === hero.x && y === hero.y) && euclid({ x, y }, hero) >= berth
         && !(s.shrine && s.shrine.x === x && s.shrine.y === y)
         && ![s.stairs.up, s.stairs.down, s.portal, s.waystone, s.bossAt].some((st) => st && st[0] === x && st[1] === y)
@@ -1083,14 +1172,32 @@
         inHall.set(o, (inHall.get(o) || 0) + size);
         return o;
       };
+      // A cell block's: some out in the halls, the rest in the shut cells
+      // but `quiet` of them and in `held` of the open ones, perCell in each
+      // at most. A lurker takes an open one that looks empty.
+      const mix = (a) => { const q = a.slice(), out = []; while (q.length) out.push(q.splice(Math.floor(r() * q.length), 1)[0]); return out; };
+      const some = block ? mix(rooms.filter((o) => o.shut)).slice(K.quiet).concat(mix(rooms.filter((o) => !o.shut && o !== hereRoom)).slice(0, K.held)) : [];
+      const cell = (k, size) => {
+        if (B.monsters[k].lurks) {
+          // Out of empty ones, the emptiest that stands open.
+          const e = rooms.filter((o) => !o.shut && o !== hereRoom && o !== far), least = Math.min(...e.map((o) => inHall.get(o) || 0));
+          const free = e.filter((o) => !some.includes(o) && !inHall.get(o)), of = free.length ? free : e.filter((o) => (inHall.get(o) || 0) === least);
+          if (of.length) { const o = of[ri(r, 0, of.length - 1)]; inHall.set(o, (inHall.get(o) || 0) + 1); return o; }
+        }
+        if (r() < K.hall) return made.halls[ri(r, 0, 2)];
+        const free = some.filter((o) => (inHall.get(o) || 0) + size <= K.perCell);
+        const o = free.length ? free[ri(r, 0, free.length - 1)] : some.slice().sort((a, b) => (inHall.get(a) || 0) - (inHall.get(b) || 0))[0];
+        inHall.set(o, (inHall.get(o) || 0) + size);
+        return o;
+      };
       let inStart = 0;
       for (let used = 0; used < n;) {
         const k = pick(), T = B.monsters[k], size = T.pack ? ri(r, T.pack[0], T.pack[1]) : 1;
         used += T.pack ? B.spawn.packSlots : 1;
-        const others = rooms.filter((o) => o !== hereRoom && o !== bossRoom && !(s.merchant && rooms.indexOf(o) === s.merchant.room));
+        const others = rooms.filter((o) => o !== hereRoom && o !== bossRoom && plain(o) && !(s.merchant && rooms.indexOf(o) === s.merchant.room));
         // The other room is drawn only when needed, as before the cap, so a
         // level that never meets the cap is the same level it was.
-        const room = village ? home(size) : r() < startChance && inStart + size <= B.spawn.startRoomCap ? hereRoom : others[ri(r, 0, others.length - 1)];
+        const room = village ? home(size) : block ? cell(k, size) : r() < startChance && inStart + size <= B.spawn.startRoomCap ? hereRoom : others[ri(r, 0, others.length - 1)];
         if (room === hereRoom) inStart += size;
         for (let placed = 0, t = 0; placed < size && t < 30 * size; t++) {
           const [x, y] = inside(room);
@@ -1104,28 +1211,62 @@
       if (bossRoom) {
         const [bx, by] = s.bossAt, boss = mon(dg.boss.k, bx, by, depth);
         s.mons.push(boss);
-        const want = ri(r, dg.boss.n[0], dg.boss.n[1]);
+        // Guards at the pack guards' strength; the Keymaster's are locked in
+        // his cells, one lot in each.
+        const guard = (k, x, y) => { const m = mon(k, x, y, depth, payOf(id)); m.hp = m.max = Math.round(m.hp * I.pack.hp); m.xp = Math.round(m.xp * I.pack.xp); m.escort = true; s.mons.push(m); };
+        if (dg.boss.cells) {
+          const lots = mix(dg.boss.cells);
+          rooms.filter((o) => o.vault && o.cell).forEach((o, i) => { for (const [k, c] of Object.entries(lots[i])) for (let q = 0, t = 0; q < c && t < 80; t++) { const [x, y] = inside(o); if (clear(x, y)) { guard(k, x, y); q++; } } });
+        }
+        const want = dg.boss.n ? ri(r, dg.boss.n[0], dg.boss.n[1]) : 0;
         for (let placed = 0, t = 0; placed < want && t < 80; t++) {
           const [x, y] = inside(bossRoom);
           if (!clear(x, y)) continue;
-          const m = mon(dg.boss.escort, x, y, depth, payOf(id));
-          m.hp = m.max = Math.round(m.hp * I.pack.hp); m.xp = Math.round(m.xp * I.pack.xp); m.escort = true;
-          s.mons.push(m); placed++;
+          guard(dg.boss.escort, x, y); placed++;
         }
       }
+      // A den's company, asleep in its chamber or among the pillars, and
+      // the prize in the middle. `den` keeps them out of the elites and the
+      // floor's share of items: they are on top of both.
+      const lair = rooms.find((o) => o.den && (o.shut || L.piece === 'checker'));
+      if (lair) {
+        const D = B.den, lots = D.companies.find(([to]) => depth <= to)[1];
+        let t = r() * lots.reduce((x, [, v]) => x + v, 0);
+        const who = L.piece === 'checker' ? D.pillars : (lots.find(([, v]) => (t -= v) < 0) || lots[0])[0], [px, py] = mid(lair);
+        for (const [k, c] of Object.entries(who)) for (let q = 0, a = 0; q < c && a < 300; a++) {
+          const [x, y] = inside(lair);
+          if (!clear(x, y) || cheb({ x, y }, { x: px, y: py }) < 1) continue;
+          if (L.piece === 'checker' && (x === lair.x || y === lair.y || x === lair.x + lair.w - 1 || y === lair.y + lair.h - 1)) continue;
+          const m = mon(k, x, y, depth, payOf(id)); m.den = true; s.mons.push(m); q++;
+        }
+        s.denAt = [px, py];
+      }
       // Gold lying about, in rooms other than the arrival room.
+      // In a cell block, what lies about lies behind the shut doors.
+      const lies = () => rooms.filter((o) => o !== hereRoom && plain(o) && (!block || o.shut));
       s.piles = [];
       const nPiles = ri(r, B.gold.piles[0], B.gold.piles[1]);
       for (let i = 0; i < nPiles; i++) {
-        const others = rooms.filter((o) => o !== hereRoom), [x, y] = inside(others[ri(r, 0, others.length - 1)]);
+        const others = lies(), [x, y] = inside(others[ri(r, 0, others.length - 1)]);
         if (s.piles.some((p) => p.x === x && p.y === y) || (s.merchant && s.merchant.x === x && s.merchant.y === y) || (s.captive && s.captive.x === x && s.captive.y === y)) continue;
         s.piles.push({ x, y, n: Math.max(1, Math.round(B.gold.pile * depth * (0.5 + r()))) });
       }
       // Loot (test 12): on half the levels, one item lying about.
       s.loot = [];
       if (r() < B.items.drop.floor) {
-        const others = rooms.filter((o) => o !== hereRoom), [x, y] = inside(others[ri(r, 0, others.length - 1)]);
+        const others = lies(), [x, y] = inside(others[ri(r, 0, others.length - 1)]);
         if (!(s.merchant && s.merchant.x === x && s.merchant.y === y) && !(s.captive && s.captive.x === x && s.captive.y === y)) s.loot.push({ x, y, item: makeItem(r, depth) });
+      }
+      // The stash: `stash` of the floor's itemsPerFloor lie behind shut
+      // doors, one to a cell, and the kills share what is left of them.
+      let stash = 0;
+      if (block && dg.stash) for (const o of mix(lies()).slice(0, Math.floor(dg.stash + r()))) { const [x, y] = inside(o); s.loot.push({ x, y, item: makeItem(r, depth) }); stash++; }
+      if (stash) s.stash = stash;
+      if (s.denAt) {
+        const [px, py] = s.denAt, side = s.captive && s.captive.x === px ? 1 : 0;
+        s.loot.push({ x: px + side, y: py, item: makeItem(r, depth, null, 'rare') });
+        s.piles.push({ x: px + side, y: py, n: Math.round(B.den.gold * depth * (0.75 + 0.5 * r())) });
+        delete s.denAt;
       }
       // Items per floor (2026-12-17): the dungeon's itemsPerFloor shared
       // among this floor's monsters by weight (an ordinary kill `item`, a
@@ -1136,7 +1277,7 @@
       // the ordinary monsters (never a boss or his escort). Chosen last,
       // so the rest of a level is the level it was before them.
       if (dg.elites !== false && B.elites) {
-        const E = B.elites, pool = s.mons.filter((m) => !MT(m).boss && !m.escort), traits = Object.keys(E.traits);
+        const E = B.elites, pool = s.mons.filter((m) => !MT(m).boss && !m.escort && !m.den), traits = Object.keys(E.traits);
         for (let ne = Math.floor(E.perLevel * L.monsters + r()); ne > 0 && pool.length; ne--) {
           const m = pool.splice(ri(r, 0, pool.length - 1), 1)[0], T = MT(m);
           const ok = traits.filter((x) => !(x === 'unseen' && T.dives) && !(x === 'frost' && (T.aura || T.element === 'fire')) && !(x === 'unseen' && (T.lurks || T.fixed)));
@@ -1146,13 +1287,13 @@
           m.xp = Math.round(m.xp * E.xp); m.gold = Math.round(m.gold * E.gold);
         }
       }
-      const wsum = s.mons.reduce((t, m) => t + (MT(m).boss || m.elite ? 0 : (MT(m).drop != null ? MT(m).drop : I.drop.item)), 0);
+      const wsum = s.mons.reduce((t, m) => t + (MT(m).boss || m.elite || m.den ? 0 : (MT(m).drop != null ? MT(m).drop : I.drop.item)), 0);
       // An elite's item comes on top of the floor's budget (Tom, 2026-12-19,
       // after playing the Vale with it inside: "I think the item budget is
       // low. I think elites will add onto the loot budget because they're
       // more optional that someone may run away from"). The ordinary
       // kills share the whole budget, as before elites.
-      s.itemShare = dg.itemsPerFloor != null && wsum > 0 ? dg.itemsPerFloor / wsum : 1;
+      s.itemShare = dg.itemsPerFloor != null && wsum > 0 ? Math.max(0, dg.itemsPerFloor - stash) / wsum : 1;
       // Scrolls of Mapping per floor (2026-12-18): scrollsPerFloor shared
       // evenly among the floor's monsters, the boss aside.
       const nb = s.mons.filter((m) => !MT(m).boss).length;
@@ -1196,10 +1337,14 @@
     const H = s.hero, vis = s.vis, reach = Math.max(lightOf(H), B.sight.infra) + 0.5;
     vis.fill(0);
     for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
-      const i = y * s.w + x, ro = s.roomOf[i], lit = ro >= 0 ? s.rooms[ro].lit : !!s.day;
+      const i = y * s.w + x, ro = s.roomOf[i], lit = ro >= 0 ? s.rooms[ro].lit : !!(s.day || s.lamps);
       if (!lit && Math.hypot(x - H.x, y - H.y) > reach) continue;
       if (los(s, H.x, H.y, x, y)) { vis[i] = 1; s.seen[i] = 1; }
     }
+    // A lamplit hall (the Prison): the walls beside any of its floor you
+    // see, and so the shut doors ahead. A line to a wall far down a hall
+    // grazes the wall before it, and showed you only the nearest few.
+    if (s.lamps) for (let i = 0, n = s.w * s.h; i < n; i++) if (vis[i] === 1 && !s.walls[i] && s.roomOf[i] < 0) for (const j of [i - 1, i + 1, i - s.w, i + s.w]) if (s.walls[j] && !vis[j]) { vis[j] = 1; s.seen[j] = 1; }
     for (const v of s.veins || []) if (euclid(v, H) <= B.vein.glint + 0.5 && los(s, H.x, H.y, v.x, v.y)) { vis[v.y * s.w + v.x] = 1; s.seen[v.y * s.w + v.x] = 1; }
   }
   const sees = (s, x, y) => s.vis[y * s.w + x] === 1;
@@ -1241,9 +1386,33 @@
     if (seesMon(s, m)) ev.push({ t: 'warn', msg: `The ${MT(m).name} notices you!` });
     // A quiet monster (shocked, or silenced by Static Shock) wakes alone.
     if (m.quiet) return;
-    for (const o of s.mons) if (!o.awake && euclid(o, m) <= B.shout) {
+    for (const o of s.mons) if (!o.awake && euclid(o, m) <= B.shout && !muffled(s, m, o)) {
       o.awake = true; o.fresh = true; o.idle = true;
       ev.push({ t: 'warn', msg: seesMon(s, o) ? `Its cry wakes the ${MT(o).name}.` : 'A cry; something stirs in the dark.' });
+    }
+  }
+
+  // ---- doors (the Prison, 2026-12-23) ----
+  // s.doors: { x, y, room, heard }, shut while s.walls holds a 2 there. A
+  // room is `shut` until the first of its doors opens: no cry goes in or out.
+  const roomAt = (s, p) => s.rooms[s.roomOf[p.y * s.w + p.x]];
+  const muffled = (s, a, b) => { const p = roomAt(s, a), q = roomAt(s, b); return p !== q && !!((p && p.shut) || (q && q.shut)); };
+  const inRoomOf = (s, n) => s.mons.filter((m) => s.roomOf[m.y * s.w + m.x] === n);
+  const doorAt = (s, x, y) => (s.doors || []).find((q) => q.x === x && q.y === y);
+  function openDoor(s, x, y) {
+    const q = doorAt(s, x, y);
+    s.walls[y * s.w + x] = 0;
+    if (q) { delete s.rooms[q.room].shut; q.open = true; }
+    return q;
+  }
+  // What you hear behind a door you come near, kept on the door for the map.
+  // Never wrong: a door that sounds empty is empty.
+  function listen(s, ev) {
+    for (const q of s.doors || []) {
+      if (q.heard || !s.rooms[q.room].shut || euclid(q, s.hero) > B.door.hear + 0.5 || !los(s, s.hero.x, s.hero.y, q.x, q.y)) continue;
+      const who = inRoomOf(s, q.room), n = who.length;
+      q.heard = !n ? 'none' : n >= B.door.crowd ? 'crowd' : who.some((m) => MT(m).heavy || m.elite) ? 'big' : n > 1 ? 'some' : 'one';
+      ev.push({ t: ['crowd', 'big'].includes(q.heard) ? 'warn' : 'muted', msg: `You listen at a door: ${{ none: 'nothing at all.', one: 'one thing breathing.', some: 'several of them, asleep.', big: 'something big shifts in its sleep.', crowd: 'a whole crowd of them.' }[q.heard]}` });
     }
   }
 
@@ -1877,7 +2046,7 @@
 
   // A martial skill (assassination): the weapon's damage, a share of it,
   // varied by spread, cut by armour as the staff is. Exploit adds `debuff`
-  // to the share for each weakness; Hamstring cripples. An 'area' skill
+  // to the share for each weakness, debuffMax at most; Hamstring cripples. An 'area' skill
   // (none at tier 1 since Sweep went; kept for Fan of Knives) strikes
   // everything within reach that you can see.
   function strike(s, k, a, ev) {
@@ -1933,6 +2102,10 @@
         s.captive = null; s.rescued = 'miner';
         return [{ t: 'r-rare', msg: '"Is it day?" The miner has been sewing in the dark, for something to do: packs, dozens, out of old ore sacks. "Take one. Take one for everybody. I know the way up from here."' }];
       }
+      if (s.captive && nx === s.captive.x && ny === s.captive.y && s.captive.who === 'alchemist') {
+        s.captive = null; s.rescued = 'alchemist';
+        return [{ t: 'r-rare', msg: '"Mind the glass." The alchemist steps over the last of the guards without looking down. "They wanted something for the cold in here, and something for the screaming. I can do better than that for you. I will be at the merchant\'s."' }];
+      }
       if (s.captive && nx === s.captive.x && ny === s.captive.y && s.captive.who === 'smith') {
         s.captive = null; s.rescued = 'smith';
         return [{ t: 'r-rare', msg: '"About time someone came through that door." The smith rubs his wrists where the chains were. "They had me forging their blades. I know the way up; go on down, and find me at my anvil in town. I owe your line more than a fair price."' }];
@@ -1952,6 +2125,8 @@
       // as over floor, and it stays, a wall to them and not to you. (It
       // broke under you before, a turn, and the gap let them in.)
       else if (veinAt(s, nx, ny)) mine(s, veinAt(s, nx, ny), ev);
+      // Into a shut door: it opens, and that is your turn.
+      else if (shutAt(s, nx, ny)) { openDoor(s, nx, ny); ev.push({ t: 'muted', msg: 'You push the door open.' }); view(s); }
       else if (wall(s, nx, ny)) return [];
       else {
         H.x = nx; H.y = ny;
@@ -1970,6 +2145,13 @@
       const it = B.shop[a.item];
       if (!it || !(H.pack[a.item] > 0)) return [{ t: 'warn', msg: `No ${it ? it.name.toLowerCase() + 's' : 'such potion'} left.`, free: true }];
       const D = heroD(H);
+      // The alchemist's: not one you have in you already, nor for what your
+      // gear stops as well as anything can.
+      if (it.ward) {
+        const K = kit(H), more = it.ward.filter((c) => !(H.wards && H.wards[c]) && (K[RES[c]] || 0) < I.resistCap);
+        if (!more.length) return [{ t: 'warn', msg: it.ward.some((c) => H.wards && H.wards[c]) ? 'That one is still working.' : `You already resist ${it.ward.join(', ')} as well as anyone can.`, free: true }];
+        for (const c of more) (H.wards = H.wards || {})[c] = it.resist;
+      }
       H.pack[a.item]--;
       // Scroll of Mapping (test 12).
       if (it.kind === 'scroll') {
@@ -2186,6 +2368,7 @@
     monsters(s, ev, t);
     frostAura(s, ev);
     view(s);
+    listen(s, ev);
     if (H.hp <= 0) { s.over = 'dead'; ev.push({ t: 'bad', msg: `You fall on depth ${s.depth}.` }); }
   }
 
@@ -2196,7 +2379,7 @@
   // lot of edges"): there only coming out of a passage does, and a bump in
   // the way is stepped round, where straight on is rock and a tile beside
   // it is not.
-  const rough = (s) => !!s.layout && s.layout !== 'web';
+  const rough = (s) => !!s.layout && s.layout !== 'web' && s.layout !== 'cells';
   // The next step of a run, or null where it ends.
   function runStep(s, dx, dy) {
     const H = s.hero, open = ([a, b]) => !wall(s, H.x + a, H.y + b) && !monAt(s, H.x + a, H.y + b);
@@ -2211,7 +2394,7 @@
   // The monsters a run watches: one that comes into this list, or moves in
   // it, stops you. By day a sleeper is seen from across the map, so one
   // counts only within sight.rest, still well outside any notice.
-  const runWatch = (s) => new Map(s.mons.filter((m) => seesMon(s, m) && (!s.day || m.awake || euclid(m, s.hero) <= B.sight.rest)).map((m) => [m, m.x + ',' + m.y]));
+  const runWatch = (s) => new Map(s.mons.filter((m) => seesMon(s, m) && (!(s.day || s.lamps) || m.awake || euclid(m, s.hero) <= B.sight.rest)).map((m) => [m, m.x + ',' + m.y]));
 
   // Rest: wait until health and mana are full, or something comes into
   // sight, or you are hurt. A sleeper further than sight.rest is no reason
@@ -2279,14 +2462,16 @@
       // your actions when you are fast. A cripple likewise.
       if (m.chill > 0) m.chill = Math.max(0, m.chill - t);
       if (m.crippled > 0) m.crippled = Math.max(0, m.crippled - t);
-      d = d || dist(s, H.x, H.y);
+      // Nobody opens a door to get to you but one shut in behind it.
+      d = d || dist(s, H.x, H.y, true);
+      const way = isFinite(d[m.y * s.w + m.x]) || !(roomAt(s, m) || {}).shut ? d : dist(s, H.x, H.y);
       // m.hp: a blow answered (Answering Blade) may have killed it.
       while (m.energy >= 1 && H.hp > 0 && m.hp > 0) {
         m.energy -= 1;
         // Shocked (storm): this action is lost, the next is its own.
         if (m.shocked) { m.shocked = false; m.shockRest = true; ev.push({ t: 'muted', msg: `The ${seesMon(s, m) ? MT(m).name : 'something'} twitches, shocked.` }); continue; }
         m.idle = false; m.shockRest = false;
-        monTurn(s, m, d, ev);
+        monTurn(s, m, way, ev);
       }
     }
     // A chilling aura (the Rime Queen, 2026-12-19): awake, and seeing you
@@ -2321,7 +2506,7 @@
     let best = null, bv = d[m.y * s.w + m.x];
     for (const [dx, dy] of N8) {
       const nx = m.x + dx, ny = m.y + dy;
-      if (wall(s, nx, ny) || monAt(s, nx, ny) || iceAt(s, nx, ny) || (nx === s.hero.x && ny === s.hero.y)) continue;
+      if ((wall(s, nx, ny) && !shutAt(s, nx, ny)) || monAt(s, nx, ny) || iceAt(s, nx, ny) || (nx === s.hero.x && ny === s.hero.y)) continue;
       if (s.captive && nx === s.captive.x && ny === s.captive.y) continue;
       // No monster sets foot in the merchant's room (its floor, not the
       // ring of wall and doorway around it).
@@ -2338,13 +2523,14 @@
   // A monster's own step: a magma crawler's leaves the tile behind burning.
   function crawl(s, m, x, y) {
     const tr = MT(m).trail;
+    if (shutAt(s, x, y)) openDoor(s, x, y);
     if (tr) lay(s, m.x, m.y, tr.turns, m.dmg * tr.x, m.k);
     m.x = x; m.y = y;
   }
 
   // A monster's hit on you, from its turn or its burst: dodge, armour and
   // resistance, ice, and what it leaves on you. True if it landed.
-  const SHOTS = ['shoots', 'hurls fire at', 'hurls a boulder at', 'strikes', 'buffets'];
+  const SHOTS = ['shoots', 'throws its chain at', 'hurls fire at', 'hurls a boulder at', 'strikes', 'buffets'];
   function hitHero(s, m, dmg, how, ev) {
     const T = MT(m), H = s.hero, near = cheb(m, H) === 1;
     const name = m.as ? `The ${m.as}` : seesMon(s, m) ? `The ${T.name}` : 'Something', shot = SHOTS.includes(how);
@@ -2376,9 +2562,13 @@
     const elTook = Math.round(el * (1 - res)), resTook = el - elTook;
     // Storm's physical half meets only part of the armour (elements.bare).
     const bare = (B.elements.bare || {})[T.element];
-    let took = (dmg - el > 0 ? afterArmour(H, dmg - el, s.depth, bare == null ? 1 : bare) : 0) + elTook;
+    const phys = [H, dmg - el, s.depth, bare == null ? 1 : bare];
+    let took = (dmg - el > 0 ? afterArmour(...phys) : 0) + elTook;
     took = Math.max(B.armour.minHit, took);
-    const armTook = Math.max(0, dmg - resTook - took);
+    // The shield's block is told apart from armour (Tom, 2026-12-24: "the
+    // logs don't show the shield reducing the damage"; it was counted in it).
+    const shieldTook = dmg - el > 0 ? blockTook(...phys) : 0;
+    const armTook = Math.max(0, dmg - resTook - took - shieldTook);
     // A shrine's Stoneskin, on what armour let through, before ice.
     const bare0 = took; took = skin(H, took); const skinTook = bare0 - took;
     // Ice Armor soaks what armour lets through, then breaks.
@@ -2392,8 +2582,8 @@
     // The last thing to hurt you (test 13): if it kills you, its kind
     // guards your pack for the heir.
     if (took > 0) s.lastHit = m.k;
-    // What took what: armour, and your resistance when it took any.
-    const cut = [armTook > 0 && `armour took ${armTook}`, resTook > 0 && `${T.element} resistance took ${resTook}`, skinTook > 0 && `stoneskin took ${skinTook}`].filter(Boolean).join(', ');
+    // What took what: armour, the shield, your resistance, when they took any.
+    const cut = [armTook > 0 && `armour took ${armTook}`, shieldTook > 0 && `shield blocked ${shieldTook}`, resTook > 0 && `${T.element} resistance took ${resTook}`, skinTook > 0 && `stoneskin took ${skinTook}`].filter(Boolean).join(', ');
     ev.push({ t: 'bad', msg: `${name} ${how} you for ${took}${cut ? ` (${cut})` : ''}${soaked ? ` (ice took ${soaked}${H.buffs.ice ? `, ${H.buffs.ice.absorb} left` : ' and shattered'})` : ''}.` });
     // A wraith's touch (test 14) drains mana with every hit that lands,
     // armour or no: ice and armour keep the body, not the mind.
@@ -2457,7 +2647,7 @@
       else if (seesMon(s, m)) ev.push({ t: 'muted', msg: `${name} hacks at the ice.` });
     };
     // Cooldowns, counted in the monster's own actions.
-    for (const c of ['wardT', 'chargeT', 'breathT', 'leapT', 'gustT', 'plantT', 'kegT']) if (m[c] > 0) m[c]--;
+    for (const c of ['wardT', 'chargeT', 'breathT', 'leapT', 'gustT', 'plantT', 'kegT', 'keysT', 'openT']) if (m[c] > 0) m[c]--;
     // The frost shaman's ward: the awake monster nearest you, within its
     // reach and sight, not already iced, wrapped in ice.
     if (T.ward && !(m.wardT > 0)) {
@@ -2510,6 +2700,36 @@
         return;
       }
     }
+    // A cell opened by someone else: whoever is in it is up, and spends the
+    // turn noticing, as anything newly woken does.
+    const letOut = (n) => { for (const o of inRoomOf(s, n)) if (!o.awake) { o.awake = true; o.fresh = true; o.idle = true; } };
+    // The Keymaster: one of his cells, wherever you have taken the fight.
+    if (T.opens && !(m.openT > 0)) {
+      const full = (s.doors || []).filter((q) => s.rooms[q.room].vault && s.rooms[q.room].shut && inRoomOf(s, q.room).length);
+      if (full.length) {
+        const q = full[Math.floor(s.rand() * full.length)];
+        m.openT = T.opens.every; openDoor(s, q.x, q.y); letOut(q.room);
+        ev.push({ t: 'splash', at: [q.x, q.y], r: 0.5, color: T.color }, { t: 'bad', msg: `${name} turns a key, and one of his cells swings open. ${full.length > 1 ? `${full.length - 1} left.` : 'That was the last.'}` });
+        return;
+      }
+    }
+    // The gaoler: the nearest shut cell with someone in it, never a den;
+    // with none near, everyone asleep near him, once.
+    if (T.keys && !(m.keysT > 0) && clearLine) {
+      const q = (s.doors || []).filter((o) => s.rooms[o.room].shut && !s.rooms[o.room].den && !s.rooms[o.room].vault && euclid(o, m) <= T.keys.range + 0.5 && inRoomOf(s, o.room).length).sort((a, b) => euclid(a, m) - euclid(b, m))[0];
+      if (q) {
+        m.keysT = T.keys.every; openDoor(s, q.x, q.y); letOut(q.room);
+        ev.push({ t: 'splash', at: [q.x, q.y], r: 0.5, color: T.color }, { t: 'bad', msg: `${name} unlocks a cell: what was in it comes out.` });
+        return;
+      }
+      const up = m.roused ? [] : s.mons.filter((o) => !o.awake && !MT(o).boss && euclid(o, m) <= T.keys.rouse + 0.5 && !muffled(s, m, o));
+      if (up.length) {
+        m.roused = true; m.keysT = T.keys.every;
+        for (const o of up) { o.awake = true; o.fresh = true; o.idle = true; }
+        ev.push({ t: 'bad', msg: `${name} rattles his keys along the wall. Something stirs.` });
+        return;
+      }
+    }
     // The sapper's keg: at the tile beside you on its side.
     if (T.keg && !(m.kegT > 0) && cheb(m, H) >= 3 && euclid(m, H) <= T.range + 0.5 && clearLine) {
       const p = line(H.x, H.y, m.x, m.y)[1], [x, y] = wall(s, ...p) ? [H.x, H.y] : p;
@@ -2523,13 +2743,13 @@
     if (T.gust && !near && !(m.gustT > 0) && euclid(m, H) <= T.range + 0.5 && clearLine) {
       m.gustT = T.gust.every; m.shot = true;
       ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color });
-      if (hit(m.dmg, 'buffets') && H.hp > 0) {
+      if (hit(Math.round(m.dmg * (T.gust.x || 1)), T.gust.chain ? 'throws its chain at' : 'buffets') && H.hp > 0) {
         let k = 0;
         for (const [x, y] of line(H.x, H.y, m.x, m.y).slice(1, -1)) {
           if (k >= T.gust.pull || !open(x, y)) break;
           H.x = x; H.y = y; k++;
         }
-        if (k) { ev.push({ t: 'bad', msg: `The gust drags you ${k} tile${k > 1 ? 's' : ''} towards ${seesMon(s, m) ? 'her' : 'it'}.` }); view(s); }
+        if (k) { ev.push({ t: 'bad', msg: `The ${T.gust.chain ? 'chain' : 'gust'} drags you ${k} tile${k > 1 ? 's' : ''} towards ${seesMon(s, m) && !T.gust.chain ? 'her' : 'it'}.` }); view(s); }
       }
       return;
     }
@@ -2577,15 +2797,36 @@
       // The fire imp: a shot, then a step away from one who is close.
       if (T.skirmish && m.shot && !held && euclid(m, H) <= T.skirmish + 0.5 && step(s, m, d, (v, bv) => v > bv)) { m.shot = false; return; }
       if (euclid(m, H) <= T.range + 0.5 && los(s, m.x, m.y, H.x, H.y)) {
+        // The crossbow: a hard shot, then an action to load.
+        if (T.reload && m.spent) { m.spent = false; if (seesMon(s, m)) ev.push({ t: 'muted', msg: `${name} winds the crossbow.` }); return; }
+        if (T.reload) m.spent = true;
         m.shot = true;
         ev.push(T.fixed ? { t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color } : { t: 'arrow', from: [m.x, m.y], to: [H.x, H.y] });
-        hit(m.dmg, T.fixed ? 'strikes' : 'shoots');
+        hit(Math.round(m.dmg * (T.reload ? T.reload.x : 1)), T.fixed ? 'strikes' : 'shoots');
         return;
       }
       if (!held && !step(s, m, d, (v, bv) => v < bv)) smash();
       return;
     }
+    // The executioner, once you are hurt enough.
+    if (near && T.culls && H.hp < heroD(H).hp * T.culls.below) { hit(Math.round(m.dmg * T.culls.x), 'brings the axe down on'); return; }
     if (near) { hit(m.dmg, 'hits'); if (T.trail) m.bit = true; }
+    else if (T.rounds && !held) {
+      // The turnkey: the way round, taking the others for walls. It keeps
+      // to it for a while, or it would turn back each time one of them moved.
+      const round = () => {
+        const put = s.mons.filter((o) => o !== m && o.awake && !s.walls[o.y * s.w + o.x]);
+        for (const o of put) s.walls[o.y * s.w + o.x] = 1;
+        const e = dist(s, H.x, H.y);
+        for (const o of put) s.walls[o.y * s.w + o.x] = 0;
+        const v = e[m.y * s.w + m.x];
+        return v > 0 && v <= T.rounds.far ? e : null;
+      };
+      if (m.round > 0) { m.round--; const e = round(); if (e && step(s, m, e, (v, bv) => v < bv)) return; }
+      if (step(s, m, d, (v, bv) => v < bv)) return;
+      const e = round();
+      if (e) { m.round = T.rounds.keep; step(s, m, e, (v, bv) => v < bv); } else smash();
+    }
     // A digger looks to the rock first, and again when its way is taken.
     else if (!held && !(T.digs && tunnel(s, m, d, ev, false)) && !step(s, m, d, (v, bv) => v < bv) && !(T.digs && tunnel(s, m, d, ev, true))) smash();
   }
@@ -2653,7 +2894,7 @@
   }
 
   const R = {
-    packOf, placePack, heirlooms, heirPrice, RANK, DG, tooFar,
+    shutAt, doorAt, openDoor, listen, packOf, placePack, heirlooms, heirPrice, RANK, DG, tooFar,
     packRun, unpackRun, saveFile, readSaveFile, rng, line, los, wall, monAt, dist, euclid, cheb, sees, SPELLS, spell, grow, shrink, costCap, capOf, flight,
     setUps, setSack, bagMax, veinAt, upLv, upPrice, learnX, keepShare, lastX, coneTiles, heartOf, thriftOf, heatOf, burnLeft, iceShards, armsOf, frostAura,
     hitsFor, earned, byHits, fitMastery, costOf, placedIn, freePoints, nextAt, inherit, kit, armourK, armourCut, afterArmour, castCost, priceOf, buy,

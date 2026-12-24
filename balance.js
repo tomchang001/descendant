@@ -4,7 +4,7 @@
   const BAL = {
     // The version players quote in a report: the CHANGELOG's heading for it.
     // Shown on the sheet's menu and written into exported saves.
-    version: '1.7',
+    version: '1.8',
 
     // A dungeon level: rooms joined by corridors, on a grid this size. It is
     // also the size of the view: a dungeon with a bigger `level` of its own
@@ -58,10 +58,16 @@
       // Dexterity pieces: 25% on depth 5, 32% on 15, 39% on 35, 45% on
       // 100. Speed, four Haste pieces: 1.12, 1.21, 1.30, 1.40. "Stalk
       // means that gear could focus on Haste and less on Dodge" (Tom).
-      // dodgeCap and speedCap are hard ceilings over everything (Stalk's
-      // dodge included); the curves alone stay under them.
+      // dodgeCap and speedCap are hard ceilings over everything.
+      // dodgeCap 0.75, was 0.5 (Tom, 2026-12-24: "let Stalk EXCEED the
+      // limit, stacking on top of the dodge from dex"): the curve's max
+      // plus a mastered Stalk's 25%, so nothing today reaches it and it only
+      // guards against a third source. At 0.5 a mastered Stalk and one
+      // depth-46 Dexterity piece were already there, and every later piece
+      // gave nothing. With 5 placed and Stalk, 1 / 2 / 4 pieces on 46 now
+      // give 52 / 59 / 65%.
       curves: { dodge: { max: 0.5, k: 20 }, speed: { max: 0.5, k: 40 } },
-      budget: 10, max: 8, buy: { first: 15, x: 1.5 }, dodgeCap: 0.5, speedCap: 1.5,
+      budget: 10, max: 8, buy: { first: 15, x: 1.5 }, dodgeCap: 0.75, speedCap: 1.5,
       order: ['str', 'con', 'int', 'wis', 'dex'],
       names: { str: 'Strength', con: 'Constitution', int: 'Intelligence', wis: 'Wisdom', dex: 'Dexterity' },
       per: {
@@ -122,7 +128,6 @@
     // out of here (tests/tahead.js fails until both are done). `after`:
     // what comes before it, in words; the last has no name on purpose.
     ahead: [
-      { k: 'eastWing', name: 'Iron Prison: East Wing', top: 35, bottom: 50, after: 'beside the valley and the Mines', blurb: 'Rooms inside rooms, built to keep things in. Most of them still do.' },
       { k: 'throne', name: 'Elemental Throne', top: 45, bottom: 60, after: 'after all three ends of the valley', blurb: 'Frost, fire and storm all answer to someone. This is where they sit.' },
       { k: 'lowerMines', name: 'Lower Mines', top: 50, bottom: 65, after: 'after the Upper Mines', blurb: 'The miners stopped digging here. So did the kobolds, and they will not say why.' },
       { k: 'westWing', name: 'Iron Prison: West Wing', top: 50, bottom: 65, after: 'after the East Wing', blurb: 'For the prisoners who fought back.' },
@@ -131,7 +136,7 @@
       { k: 'last', name: '???', top: 80, bottom: 100, after: 'where every path ends', blurb: 'Nobody has come back to give it a name.' },
     ],
     dungeons: {
-      order: ['trial', 'abyss', 'warrens', 'vale', 'cinder', 'cliffs', 'mines'],
+      order: ['trial', 'abyss', 'warrens', 'vale', 'cinder', 'cliffs', 'mines', 'eastWing'],
       trial: {
         name: 'Trial of Beginners', theme: 'mixed', top: 1, bottom: 5, merchant: [3], waypoints: [], end: 'captive', itemsPerFloor: 1, elites: false, shrines: false,
         blurb: 'Where new adventurers learn what their spells are for. They say a merchant went down to trade and never came back up.',
@@ -302,8 +307,8 @@
       // (tests/tmines.js). Heavy armour is held to a fifth or so of the
       // health there, or arcane and the staff would have no business in it.
       // veins: the chance of an ore vein on a level (see `vein` below).
-      // Lower (50-65) and Deep Mines to follow; signature reforging and a
-      // second reforge are theirs.
+      // Lower (50-65) and Deep Mines to follow; signature reforging is
+      // theirs.
       mines: {
         name: 'Upper Mines', theme: 'kobolds and what they woke', top: 35, bottom: 50, after: 'warrens', giver: 'smith', merchant: [], waypoints: [40, 45], itemsPerFloor: 3,
         layouts: { web: 75, caves: 25 }, // diggers need walls to dig through
@@ -320,6 +325,33 @@
           [50, { kobold: 1.9, sapper: 1.5, rustMite: 1.5, foreman: 1.2, ironHusk: 1.1, caveTroll: 0.8, rockWorm: 0.6 }],
         ],
         boss: { k: 'undermaw', escort: 'kobold', n: [3, 4] },
+      },
+      // The first of the Prison (Tom, 2026-12-23, on the draft: "Build it"),
+      // beside the Valley and the Mines, the same gate and the Mines' 16
+      // levels. Its question: do you open the door? A shut door hides what
+      // is behind it, keeps its noise in, and tells you a little if you
+      // listen; most of a floor's items are behind one (`stash`), and the
+      // gaolers open them for you. No element, like the Mines; the roster is
+      // their sum (tests/teast.js). Its floors are cell blocks, which no
+      // other dungeon has, and webs, each with a den (`dens`; see `den`).
+      // The bottom is a web: the Keymaster's room has four cells in it, and
+      // `cells` is who sleeps in each.
+      eastWing: {
+        name: 'Iron Prison: East Wing', theme: 'prisoners and their keepers', top: 35, bottom: 50, after: 'warrens', giver: 'merchant', merchant: [], waypoints: [40, 45], itemsPerFloor: 3,
+        layouts: { web: 30, cells: 70 }, dens: true, stash: 1.5,
+        captives: { 45: 'alchemist' },
+        blurb: 'Rooms inside rooms, built to keep things in. Most of them still do.',
+        quest: 'The merchant: "We had an alchemist here, before the Prison took to locking up anyone useful. Nobody has let that place out since, least of all the ones with the keys. Listen at the doors before you open them."',
+        done: 'The Keymaster is dead, and the doors in the East Wing open from both sides.',
+        level: { w: 88, h: 56, rooms: [16, 22], roomW: [6, 14], roomH: [4, 9], monsters: 2.5 },
+        // Convicts, turnkeys, crossbows, gaolers and the forgotten from the
+        // door; the manacled from 40, the executioner from 45.
+        weights: [
+          [39, { convict: 2.3, turnkey: 1.5, crossbow: 1.5, gaoler: 0.8, forgotten: 1.3 }],
+          [44, { convict: 2.1, turnkey: 1.5, crossbow: 1.5, gaoler: 1, forgotten: 1.3, manacled: 1 }],
+          [50, { convict: 1.9, turnkey: 1.5, crossbow: 1.5, gaoler: 1, forgotten: 1.3, manacled: 1.1, executioner: 0.8 }],
+        ],
+        boss: { k: 'keymaster', cells: [{ convict: 3 }, { turnkey: 2 }, { crossbow: 2 }, { manacled: 1 }] },
       },
     },
 
@@ -380,6 +412,16 @@
       mana: { name: 'Mana potion', kind: 'potion', sold: false, mp: 20, key: 'm', note: '+20 mana' },
       // Test 12: the scroll fire burns. Reading it takes the turn.
       map: { name: 'Scroll of Mapping', kind: 'scroll', price: 20, key: 'r', note: 'the whole level, walls and floor' },
+      // The alchemist's (freed in the East Wing; `by`), sold in town only.
+      // ward: +`resist` to that element's resistance until you leave the
+      // floor, inside resistCap. A quarter takes about a fifth off an
+      // elemental hit for a hero in resistant gear, much what Stoneskin
+      // does. Floors, not turns, for the shrines' reason. The last one needs
+      // the Keymaster dead (`after`).
+      wardFire: { name: 'Fire resistance potion', label: 'Fire', kind: 'potion', by: 'alchemist', price: 800, key: 'j', ward: ['fire'], resist: 0.25, note: '+25% fire resistance until you leave the floor' },
+      wardCold: { name: 'Cold resistance potion', label: 'Cold', kind: 'potion', by: 'alchemist', price: 800, key: 'k', ward: ['cold'], resist: 0.25, note: '+25% cold resistance until you leave the floor' },
+      wardStorm: { name: 'Storm resistance potion', label: 'Storm', kind: 'potion', by: 'alchemist', price: 800, key: 'l', ward: ['storm'], resist: 0.25, note: '+25% storm resistance until you leave the floor' },
+      wardAll: { name: 'Threefold resistance potion', label: 'All three', kind: 'potion', by: 'alchemist', after: 'eastWing', price: 1600, key: 'o', ward: ['fire', 'cold', 'storm'], resist: 0.25, note: '+25% fire, cold and storm resistance until you leave the floor' },
       leather: { kind: 'gear' }, chain: { kind: 'gear' }, plate: { kind: 'gear' }, buckler: { kind: 'gear' },
     },
 
@@ -391,6 +433,16 @@
       slots: ['weapon', 'offhand', 'helm', 'body', 'legs', 'feet', 'ring1', 'ring2', 'amulet'],
       slotNames: { weapon: 'Weapon', offhand: 'Off-hand', helm: 'Helm', body: 'Body', legs: 'Legs', feet: 'Feet', ring1: 'Ring', ring2: 'Ring', amulet: 'Amulet' },
       grow: 0.15,
+      // The buckler's block (`flat`) grows apart from armour, and slower:
+      // 1, then 2 from depth 11, 3 from 31, 4 from 51 (rounded). It was 1
+      // at every depth, set when a rat bit for 1, and Tom had stopped
+      // reading it by 46 (2026-12-24: "It never increases, so it's often an
+      // attribute I ignore entirely"). It comes off every hit after armour,
+      // so it is strong against many small blows and nearly nothing against
+      // a boss: at 3 on depth 46 a convict's ~11 lands for ~8, the
+      // Keymaster's ~53 for ~51. At the monsters' own 0.08 it would be 5,
+      // near half of every convict's blow.
+      flatGrow: 0.05,
       // Bases: what the piece is before affixes. w: how often it drops.
       // magic: never plain (rings and amulets are all affixes).
       bases: {
@@ -625,15 +677,20 @@
       // No raise (built 2026-12-16, taken out 2026-12-17, Tom: "it feels
       // like it takes the incentive to look for new gear"): a piece stays
       // the depth it was found at, so deeper finds replace it, heirlooms too.
-      // reforge (Tom, 2026-12-17): one affix of a rare or an epic, for
+      // reforge (Tom, 2026-12-17): an affix of a rare or an epic, for
       // `reforge` ingots a try. A try offers the same affix rerolled and
       // `offers` others from the slot's list the item lacks; take one or
-      // keep what was there. The item then remembers that affix and only it
-      // can be reforged again ("a near-perfect piece can be changed over to
-      // being perfect, but random pieces can't be made perfect"). Never the
-      // epic's signature. At 3 a try: wanting either of two affixes, three
-      // offers hold one about half the time, so ~6 ingots to land it, and a
-      // Warrens clear's ~16 ingots are about five tries.
+      // keep what was there. Never the epic's signature.
+      // Any affix, any number of them, since 2026-12-24 (Tom: "steady,
+      // reliable and EARNED"). A piece used to lock to the first affix
+      // reforged, so that "random pieces can't be made perfect"; ingots
+      // already saw to that, and all the lock did was send epics two
+      // affixes off to salvage. At 3 a try, one named affix is 3 offers of
+      // the 8 an armour piece lacks (37%, ~8 ingots, 4 epics) or of the 12
+      // a weapon or jewel lacks (25%, ~12 ingots, 6 epics): two or three
+      // on one armour piece is about a Warrens clear's ~23 ingots. A try
+      // rolls at the piece's own depth, so deeper finds still replace it.
+      // Too quick? Raise this price; don't bring the lock back.
       // Salvage 2, was 5 (2026-12-20): epics went from 2% to 10% of drops,
       // so at 5 a Warrens clear gave ~58 ingots (19 reforges) to today's
       // 12; at 2, ~23 (Tom: "Let's just cut salvage to 2 ingots").
@@ -701,7 +758,36 @@
       // perHall: monsters in the biggest hall, smaller ones by floor;
       // outside: the share in camps, which hold a pack or perCamp each, up
       // to `camps` of them. far: as above. berth: no monster starts nearer.
+      // cells (the Prison): three long lamplit halls, cells above and below
+      // each, joined by passages. wide: a cell's width; sealed: the share
+      // walled up for good, knocked: broken through into the next one.
+      // shut: how many have their door shut, `quiet` of those with nobody
+      // in; the rest stand open, `held` of them with someone in. perCell:
+      // monsters at most; hall: the share out in the halls. berth, as above.
+      // The first draft's 48 doors a floor were to be all shut: a chore.
+      cells: { wide: [4, 8], sealed: 0.12, knocked: 0.15, shut: [13, 17], quiet: 4, held: 14, perCell: 6, hall: 0.12, far: 0.7, berth: 8 },
       villages: { halls: [6, 8], hallW: [8, 14], hallH: [5, 9], round: [7, 11], apart: 6, doors: [1, 2], rocks: [26, 36], trees: 0.65, perHall: 12, outside: 0.2, perCamp: 4, camps: 16, far: 0.5, berth: 9 },
+    },
+
+    // Doors (the Prison): how near you hear what is behind one, and how
+    // many behind it sound like a crowd.
+    door: { hear: 2, crowd: 8 },
+    // Dens (Tom, 2026-12-23, from Angband and Moria: "a room-within-a-room"):
+    // one on each of the Prison's webs, never on a boss's floor. A walled
+    // chamber in a room, a door on opposite sides, a company asleep in it;
+    // or (`checker` of them) a block with every other tile a pillar. A fight
+    // you choose, so its monsters and its prize (a rare, and `gold` x depth)
+    // are on top of the floor's. companies: [up to depth, who, how often].
+    // Twelve of one kind was the first idea: fought out under the real
+    // rules, a half-geared caster in the doorway won nearly every time with
+    // 56-86% health left. The guards, with crossbows behind them, win 3 in 10.
+    den: {
+      checker: 0.33, gold: 15,
+      companies: [
+        [39, [[{ turnkey: 7, crossbow: 4, gaoler: 1 }, 2], [{ convict: 14 }, 1]]],
+        [80, [[{ turnkey: 6, crossbow: 4, manacled: 2 }, 2], [{ convict: 14 }, 1]]],
+      ],
+      pillars: { turnkey: 4, crossbow: 2, forgotten: 2 },
     },
 
     // Shrines (Tom, 2026-12-23: "SOMETHING ELSE to find in the dungeon").
@@ -1209,7 +1295,14 @@
       // 1.75, so it is x1.2 of Fireball on a boss, x1.3 with a weakness (the
       // aim, "25-50% better ... on heavier monsters or bosses"); and counts
       // at most `debuffMax` weaknesses ("so we don't throw 4 debuffs and
-      // just go to town on a boss"). Its bypass mastery had nothing left
+      // just go to town on a boss"). Two since 2026-12-23 (Tom, after the
+      // Keymaster: "Exploit may not be as strong of a boss killer"): being
+      // a boss is itself a weakness and had filled the one place, so no
+      // debuff ever added a thing to a boss hit, and Flame Fan, built after
+      // it, had passed it (10 casts to 12). Now it is the boss and one you
+      // put there: +12% fresh, +20% mastered. A third still adds nothing.
+      // It earns the lead by its reach (Tom: "within melee range, which
+      // can be scarier"). Its bypass mastery had nothing left
       // to grow, so that line went (points placed there come back on load,
       // game.js), and with two lines the 6 points maxed both: no choice.
       // refund (Tom, 2026-12-17: "some people could choose to use it when
@@ -1220,7 +1313,7 @@
       // power and weakness kill bosses, power and refund clear levels.
       // Considered and left: an ambush bonus on the unaware (Tom: "weak
       // enough where I would take it last"), execute, cost.
-      exploit: { name: 'Exploit', school: 'assassination', kind: 'attack', martial: true, color: '#e8788e', travel: 'tile', power: 1.75, spread: 0.15, debuff: 0.25, debuffMax: 1, bypass: 1, cost: 6, range: 1, refund: 0,
+      exploit: { name: 'Exploit', school: 'assassination', kind: 'attack', martial: true, color: '#e8788e', travel: 'tile', power: 1.75, spread: 0.15, debuff: 0.25, debuffMax: 2, bypass: 1, cost: 6, range: 1, refund: 0,
         grow: { power: 0.15, debuff: 0.1, refund: 1 } },
       // Hamstring (replaced Sweep, Tom 2026-12-15: "as an AoE, it's not
       // effective, so I never use it over Frost Shard"): melee, 75% of the
@@ -1274,7 +1367,7 @@
       // a cast, and you land among them. The full hit on all was 856 at
       // 107 (171 mastered), past every pack spell at 5 mana. A lone boss
       // has no one beside him: unchanged. Shadow's first pack damage.
-      leap: { name: 'Shadow Leap', school: 'assassination', kind: 'attack', martial: true, color: '#9a7ab8', travel: 'leap', power: 1.25, spread: 0.15, debuff: 0.25, debuffMax: 1, bypass: 1, cost: 8, range: 3, around: 0.5,
+      leap: { name: 'Shadow Leap', school: 'assassination', kind: 'attack', martial: true, color: '#9a7ab8', travel: 'leap', power: 1.25, spread: 0.15, debuff: 0.25, debuffMax: 2, bypass: 1, cost: 8, range: 3, around: 0.5,
         grow: { power: 0.15, range: 1, cost: 1 }, caps: { range: 2 } },
       // Answering Blade (the dodge counter; Tom: "Wow, I love dodge
       // counter"): while it lasts, each melee blow you dodge is struck back
@@ -1729,6 +1822,35 @@
       // every time, one who stands on them one time in seven at best;
       // Shadow about half, before Hamstring, and few with the kobolds alive.
       undermaw: { name: 'Undermaw', ch: 'U', color: '#e8a890', hp: 900, dmg: 28, speed: 1, detect: 6, ai: 'melee', xp: 320, gold: 180, family: 'worm', living: true, heavy: true, boss: true, armour: 0.2, they: 'it', dives: { up: 4, under: 3, warn: 2, radius: 1, x: 1.5 } },
+      // ---- the Iron Prison: East Wing (2026-12-23): the Mines' sizes, no
+      // element. ----
+      convict: { name: 'Convict', ch: 'c', color: '#e8a860', hp: 49, dmg: 5, speed: 2, detect: 6, ai: 'melee', xp: 11, gold: 5, family: 'prisoner', living: true, pack: [3, 4] },
+      // The turnkey `rounds`: with its way to you full of its friends it
+      // takes another, if there is one within `rounds.far` steps, and keeps
+      // to it for `rounds.keep` actions. Every other monster queues at the
+      // nearest door (measured: a den's second door changed nothing).
+      turnkey: { name: 'Turnkey', ch: 't', color: '#9ab0d0', hp: 88, dmg: 7, speed: 1, detect: 5, ai: 'melee', xp: 25, gold: 16, family: 'gaoler', living: true, armour: 0.25, rounds: { far: 40, keep: 12 } },
+      // The crossbow guard: `reload.x` its hit, then an action to load. The
+      // same damage as an archer, and a turn in every two to cross in.
+      crossbow: { name: 'Crossbow guard', ch: 'a', color: '#b8c8e8', hp: 46, dmg: 5, speed: 1, detect: 7, ai: 'ranged', range: 7, xp: 14, gold: 11, family: 'gaoler', living: true, reload: { x: 2 } },
+      // The gaoler: every `keys.every` actions, seeing you, he opens the
+      // nearest shut cell within `keys.range` with someone in it, and they
+      // come out awake. Never a den. With no such cell, he rouses everyone
+      // asleep within `keys.rouse`, once.
+      gaoler: { name: 'Gaoler', ch: 'g', color: '#ffd070', hp: 60, dmg: 5, speed: 1, detect: 6, ai: 'ranged', range: 5, xp: 21, gold: 14, family: 'gaoler', living: true, keys: { every: 4, range: 10, rouse: 9 } },
+      // The forgotten one waits in a cell that stands open, and looks empty.
+      forgotten: { name: 'Forgotten one', ch: 'f', color: '#b8b0a0', hp: 80, dmg: 6, speed: 1.5, detect: 4, ai: 'melee', xp: 25, gold: 16, family: 'prisoner', living: true, lurks: true },
+      // The manacled brute throws its chain (the gale witch's gust, short,
+      // for part of its hit) and pulls you out of your doorway.
+      manacled: { name: 'Manacled brute', ch: 'B', color: '#d08868', hp: 130, dmg: 11, speed: 0.75, detect: 4, ai: 'melee', range: 3, xp: 38, gold: 22, family: 'prisoner', living: true, heavy: true, drop: 0.3, armour: 0.35, gust: { every: 3, pull: 2, x: 0.5, chain: true } },
+      // The executioner: `culls.x` its hit once you are under `culls.below`
+      // of your health. No armour: this one you race.
+      executioner: { name: 'Executioner', ch: 'X', color: '#ff7060', hp: 240, dmg: 15, speed: 0.75, detect: 5, ai: 'melee', xp: 88, gold: 50, family: 'gaoler', living: true, heavy: true, drop: 0.5, culls: { below: 0.5, x: 1.5 } },
+      // The Keymaster: the boss who brings the room. Every `opens.every`
+      // actions he opens one of his four cells, wherever the fight has gone;
+      // but you can open them first, one at a time, while he sleeps: he
+      // notices late (4), and the doors are as far from him as they can be.
+      keymaster: { name: 'Keymaster', ch: 'K', color: '#ffd050', hp: 900, dmg: 22, speed: 1, detect: 4, ai: 'melee', xp: 320, gold: 180, family: 'gaoler', living: true, heavy: true, boss: true, armour: 0.2, opens: { every: 5 } },
       magister: { name: 'Hollow Magister', ch: 'Ω', color: '#c890ff', hp: 560, dmg: 28, speed: 0.75, detect: 6, ai: 'melee', xp: 80, gold: 60, family: 'undead', living: false, heavy: true, boss: true, armour: 0.3 },
     },
   };

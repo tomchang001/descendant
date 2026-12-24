@@ -1,5 +1,46 @@
 # Descendant: what changed
 
+## 1.8 (24 December)
+
+**A new dungeon: the Iron Prison, East Wing**
+- Depths 35 to 50, open once the Warrens are cleared, beside the valley and
+  the Mines. The merchant sends you. Nothing in it is fire, cold or storm.
+- **Do you open the door?** Long lamplit halls with cells down both sides,
+  and some of the cells are shut. You can't see or be heard through a shut
+  door, but stand near one and you hear what is behind it: nothing, one,
+  several, or something big. Most of the floor's loot is behind them.
+- **Gaolers** open the cells for you, whether you wanted it or not. Kill
+  them first. **Turnkeys** go round when you hold a doorway, and an "empty"
+  open cell is not always empty.
+- **Dens**: on some floors, a room inside a room with a dozen guards asleep
+  in it, and a rare item and a heap of gold in the middle. Your choice.
+- The **Keymaster** at the bottom has four cells in his room, and opens
+  them on you one by one. Unless you got to them first.
+
+**What the Prison gives your line**
+- **The alchemist**, held in a den on depth 45. Free them, and town sells
+  potions of fire, cold and storm resistance: +25% for as long as you stay
+  on a floor. Kill the Keymaster for one that covers all three.
+
+**Exploit and Shadow Leap**
+- They count two weaknesses now, not one. A boss is always one by itself,
+  so until now nothing you did to a boss made Exploit hit harder. Cripple,
+  burn or chill it first and it does.
+
+**The forge**
+- **Reforge as many bonuses on a piece as you like.** It used to be one a
+  piece, for good. Now ingots are the only limit, so an epic with two good
+  bonuses out of four is worth working on. Pieces you already reforged are
+  open again too.
+
+**Dodge and shields**
+- **Stalk adds to your dodge in full.** The two together used to stop at
+  50%, so with Stalk up, most Dexterity past one good piece did nothing.
+- **A buckler's block grows** with the depth it was found on: 2 off every
+  hit from depth 11, 3 from 31, 4 from 51. It was always 1. The ones you
+  already have catch up. Best against a crowd of small hits. The log now
+  says what your shield blocked, apart from your armour.
+
 ## 1.7 (23 December)
 
 **Floors you can't guess**

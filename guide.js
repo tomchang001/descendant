@@ -132,7 +132,7 @@
         'Burning, chilled, crippled, frozen, kindled or shocked.',
         'Heavy monsters and bosses, always.',
         'Asleep, or only just awake: the move right after its "!".',
-        'One is enough. More than one adds nothing.')}<h3>${B.spells.stalk.name}</h3>${ul(
+        `Up to ${B.spells.exploit.debuffMax} count, and more add nothing. A boss is always one of them, so give it one more: ${B.spells.hamstring.name} will do.`)}<h3>${B.spells.stalk.name}</h3>${ul(
         'It shrinks the yellow circles, so you can reach a sleeper before it wakes, and it helps you dodge.')}`,
     },
     {
@@ -140,11 +140,12 @@
       lead: () => ul(
         'He has set up a <b>Forge</b> in town. It has its own page on your sheet, and works between dives while your hero lives.',
         `<b>Salvage</b> an epic you don't want: it breaks into ${F.salvage.epic} ingots. The smith keeps them for your line, so a death doesn't take them.`,
-        `<b>Reforge</b> one bonus on a rare or epic: ${F.reforge} ingots a try. You are offered it again at a new strength, or one of ${F.offers} others. Take one, or keep what you had.`,
+        `<b>Reforge</b> any bonus on a rare or epic: ${F.reforge} ingots a try. You are offered it again at a new strength, or one of ${F.offers} others. Take one, or keep what you had.`,
         `<b>${H.smith.length} more heirloom places</b> are for sale on the Items page, from ${num(H.smith[0])} experience.`),
-      first: 'Save your ingots for a piece with one bad bonus: only one bonus on each piece can ever be reforged.',
+      first: 'Look twice before you salvage a deep epic. If two of its bonuses are right, the forge can fix the others, a few ingots at a time.',
       more: () => `<h3>Good to know</h3>${ul(
-        'Once you reforge a bonus it is marked ⚒. You can try that one again as often as you like, but no other on that piece.',
+        'You can reforge as many bonuses on a piece as you like, as often as you like. Ingots are the only limit.',
+        'New bonuses are as strong as the depth the piece was found on, so the forge does most for your deepest finds.',
         'An epic\'s gift to its school cannot be reforged.',
         'Heirlooms can be reforged, even in the chest. They can\'t be salvaged until you take the ★ off.',
         'Ingots come from epics, and later from ore. Stop selling epics.')}`,
@@ -184,6 +185,31 @@
         'The first blow is loud: it wakes whatever sleeps nearby. Clear the rooms around it first.')}<h3>Rust</h3>${ul(
         `A rust mite's bite takes ${pct(B.monsters.rustMite.rusts.per)} of your armour each time, up to ${pct(B.monsters.rustMite.rusts.max)}. It comes back once nothing is after you.`)}`,
     },
+    {
+      k: 'prison', title: 'The Iron Prison', open: (q) => q.prison, card: 'The merchant knows somebody in the Prison',
+      lead: () => ul(
+        `<b>A new dungeon</b>, the ${B.dungeons.eastWing.name}, on the Dungeons page: depths ${B.dungeons.eastWing.top} to ${B.dungeons.eastWing.bottom}, beside the valley and the Mines. Go in any order.`,
+        '<b>Some doors are shut.</b> You can\'t see through one, and no noise gets through it either way. Walk into it to open it: that takes a turn.',
+        `Pass within ${B.door.hear} tiles and you hear what is behind it. The door shows it from then on: a line for nothing, dots for sleepers, a red ${col('#ff7060', '!')} for something big.`,
+        'Most of what is worth finding there lies behind the shut doors. Nothing makes you open one, except the gaolers, who will do it for you.',
+        'Nothing in it is fire, cold or storm. <b>Wear armour.</b>'),
+      first: 'If you see a gaoler, kill him before anything else.',
+      more: () => `<h3>Dens</h3>${ul(
+        'Some floors have a room inside a room, with a door on opposite sides and a dozen guards asleep. In the middle is a rare item and a heap of gold.',
+        'You choose that fight. One shout wakes the whole den, and turnkeys come out of the far door and round behind you.',
+        'Others are a room full of pillars. Few can reach you at once there, and few shots get through, but you can\'t see what is waiting between them.')}<h3>Halls</h3>${ul(
+        'The halls are lit from end to end, so you can see who sleeps in them, and a crossbow can see you.')}`,
+    },
+    {
+      k: 'alchemist', title: 'The alchemist', open: (q) => q.alchemist, card: 'The alchemist is free',
+      lead: () => ul(
+        `They sell <b>potions of resistance</b> on the Merchant page, ${num(W.wardFire.price)} gold each: fire, cold or storm, +${pct(W.wardFire.resist)} on top of your gear.`,
+        '<b>One lasts until you leave the floor</b>, however long you take, and goes with you to no other. Going to town ends it too.',
+        `Resistance still stops at ${pct(I.resistCap)}, and stops only the elemental half of a hit.`,
+        `Killing the ${B.monsters.keymaster.name} gets them their cabinet back, and with it one for all three elements at once.`),
+      first: 'Save one for a boss: drink it on the boss\'s floor, before you wake them.',
+      more: () => `<h3>Keys</h3>${table(['wardFire', 'wardCold', 'wardStorm', 'wardAll'].map((k) => [kb(W[k].key.toUpperCase()), `Drink a ${W[k].name.toLowerCase()}. It shows beside your other potions while you carry one`]))}`,
+    },
   ];
 
   // ---- the bestiary (Tom, 2026-12-22: "we should consider a beastiary in
@@ -202,7 +228,13 @@
     t.fixed ? `strikes anything it sees within ${t.range} tiles: break the line, or get to it` : null,
     t.leap ? `leaps to your side from up to ${t.leap.range} tiles when it sees you${t.leap.strikes ? ', striking as it lands' : ''}, at most every ${t.leap.every} of its actions` : null,
     t.plants ? `every ${t.plants.every} of its actions, plants a conduit near you, ${t.plants.max} standing at most; they pay nothing, and go dark when it dies` : null,
-    t.gust ? `every ${t.gust.every} of its actions, its shot drags you ${t.gust.pull} tiles towards it` : null,
+    t.gust && !t.gust.chain ? `every ${t.gust.every} of its actions, its shot drags you ${t.gust.pull} tiles towards it` : null,
+    t.gust && t.gust.chain ? `every ${t.gust.every} of its actions, throws a chain up to ${t.range} tiles: ${pct(t.gust.x)} of its hit, and it drags you ${t.gust.pull} tiles towards it` : null,
+    t.rounds ? 'when the way to you is full of its friends, it goes round by another' : null,
+    t.reload ? `its shots hit for x${t.reload.x}, and then it has to load: one shot every other action` : null,
+    t.keys ? `every ${t.keys.every} of its actions, seeing you, unlocks the nearest shut cell within ${t.keys.range} tiles, and what is in it comes out awake; with none near, it wakes everything asleep within ${t.keys.rouse}, once` : null,
+    t.culls ? `hits for x${t.culls.x} while you are below ${pct(t.culls.below)} of your health` : null,
+    t.opens ? `every ${t.opens.every} of its actions, opens one of the cells in its room, wherever the two of you are, until they are all open` : null,
     t.glows ? `glows${t.glows === 'awake' ? ' once awake' : ''}: you see it in the dark, down any clear line` : null,
     t.ablaze ? `every ${t.ablaze.every}th attack instead sets the ground around you burning for ${t.ablaze.turns} turns` : null,
     t.burst ? `bursts when it dies: x${t.burst.x} its hit on you if you are beside it, and ${pct(t.burst.share)} of its health in damage to every monster that is` : null,
@@ -276,6 +308,14 @@
     ironHusk: ['Mining armour, still working. There is nobody in it.', 'Slow, and the best armoured thing of its size. Use fire, cold, storm or Shadow, not arcane.'],
     caveTroll: ['The holes you put in it are already closing.', 'It heals while you catch your breath. Burn it, or save up and kill it in one go.'],
     rockWorm: ['The floor moves, and then it is a worm.', 'It goes under before it comes for you. Watch for the cracks, step off them, and hit it while it is up.'],
+    convict: ['They have been in there a long time. They come out all at once.', 'A pack like any other: a doorway, or a spell that hits all of them. Behind a shut door they stay asleep until you want them.'],
+    turnkey: ['Keys, a truncheon, and he knows every way round this place.', 'Hold a doorway and some of them will come in behind you. Fight with your back to a wall, or where there is only one way in.'],
+    crossbow: ['You hear it wind before you hear it shoot.', 'It hits hard, then it has to load. Cross the open or step out of cover right after a shot, not before.'],
+    gaoler: ['He could fight you himself. He would rather open a door.', 'Kill him first: every cell near him is a pack you were leaving alone. Out of his sight, he opens nothing.'],
+    forgotten: ['An empty cell, with the door standing open. You thought.', 'Sense Monsters shows it, and so does any area spell. It is quick, so don\'t turn your back on an open cell in the middle of a fight.'],
+    manacled: ['The chain is still round its wrist. The other end is not round anything.', 'It hooks you out of your doorway. Stay further off than the chain reaches, or let it come all the way to you.'],
+    executioner: ['Patient. He looks at your neck, then at your health.', 'Drink before you are half dead, not after: that is when his axe starts to count. No armour on him at all, so everything works.'],
+    keymaster: ['A ring of keys as big as a wheel, and four doors that only he is meant to open.', 'He sleeps deeply. Open his cells yourself first, one at a time from the far side of the room, and he has nobody to call. Wake him early and it is a race.'],
     undermaw: ['The miners dug until they reached the roof of its mouth.', 'Nothing reaches it underground, so spend your mana while it is up. Get off cracked ground at once: that is where it is going to be. A burn goes down with it.'],
   };
   // How many kills make a kind's page whole, and whether it is. An entry is
