@@ -4,7 +4,7 @@
   const BAL = {
     // The version players quote in a report: the CHANGELOG's heading for it.
     // Shown on the sheet's menu and written into exported saves.
-    version: '1.8',
+    version: '1.9',
 
     // A dungeon level: rooms joined by corridors, on a grid this size. It is
     // also the size of the view: a dungeon with a bigger `level` of its own
@@ -100,7 +100,11 @@
     // than the one before at the same depth (Tom, 2026-12-16: "I'd rather
     // meet it with a harder dungeon so that people don't just coast"), so
     // the jump is at the door, not on the slope.
-    //   after: the dungeon whose conquest opens this one (none: the town).
+    //   after: the dungeon whose conquest opens this one (none: the town);
+    //     a list, all of them.
+    //   hard: its monsters' health, experience and gold times this (the
+    //     boss's are its own): a gate later than the roster it borrows.
+    //   led: { pack kind: who comes with it }.
     //   captives: { depth: who } held on a level, in a side room, until
     //     reached once by the line (quests.rescued). The Trial's merchant
     //     is its `end` instead, and opens the portal.
@@ -128,7 +132,6 @@
     // out of here (tests/tahead.js fails until both are done). `after`:
     // what comes before it, in words; the last has no name on purpose.
     ahead: [
-      { k: 'throne', name: 'Elemental Throne', top: 45, bottom: 60, after: 'after all three ends of the valley', blurb: 'Frost, fire and storm all answer to someone. This is where they sit.' },
       { k: 'lowerMines', name: 'Lower Mines', top: 50, bottom: 65, after: 'after the Upper Mines', blurb: 'The miners stopped digging here. So did the kobolds, and they will not say why.' },
       { k: 'westWing', name: 'Iron Prison: West Wing', top: 50, bottom: 65, after: 'after the East Wing', blurb: 'For the prisoners who fought back.' },
       { k: 'deepMines', name: 'Deep Mines', top: 65, bottom: 80, after: 'after the Lower Mines', blurb: 'Nobody dug this part.' },
@@ -136,7 +139,7 @@
       { k: 'last', name: '???', top: 80, bottom: 100, after: 'where every path ends', blurb: 'Nobody has come back to give it a name.' },
     ],
     dungeons: {
-      order: ['trial', 'abyss', 'warrens', 'vale', 'cinder', 'cliffs', 'mines', 'eastWing'],
+      order: ['trial', 'abyss', 'warrens', 'vale', 'cinder', 'cliffs', 'mines', 'eastWing', 'throne'],
       trial: {
         name: 'Trial of Beginners', theme: 'mixed', top: 1, bottom: 5, merchant: [3], waypoints: [], end: 'captive', itemsPerFloor: 1, elites: false, shrines: false,
         blurb: 'Where new adventurers learn what their spells are for. They say a merchant went down to trade and never came back up.',
@@ -353,6 +356,43 @@
         ],
         boss: { k: 'keymaster', cells: [{ convict: 3 }, { turnkey: 2 }, { crossbow: 2 }, { manacled: 1 }] },
       },
+      // Where the valley's three ends meet (Tom, 2026-12-24, on the draft:
+      // "I love the rest of it ... Let's build it"). Its question: which one
+      // do you stop first? The elements came one at a time until here; now
+      // they set each other up, a pack with an adept behind it, and every
+      // floor teaches a piece of the last fight. Its floors are pillared
+      // halls, and that is a rule as much as a look: what a caster does is
+      // answered by leaving its sight, and in two steps that can be done
+      // from 88 spots in 100 in a hall with these pillars, 15 in a web, 19
+      // in a cave (scratch throne1.js, 2026-12-24).
+      // hard 1.35 and not the 1.75 of the gate before: that one came with
+      // tier-2 books on sale, and tier 3 is this one's reward.
+      // Name: the boss was the Archmagus in the draft. Tom keeps that name
+      // for a later dungeon, where he is beaten for the right to write our
+      // own school books.
+      throne: {
+        name: 'Elemental Throne', theme: 'fire, cold and storm together', top: 45, bottom: 60, after: ['vale', 'cinder', 'cliffs'], giver: 'loremaster', merchant: [], waypoints: [50, 55], itemsPerFloor: 3,
+        layouts: { web: 40, halls: 60 }, hard: 1.35,
+        blurb: 'Frost, fire and storm all answer to someone. This is where they sit.',
+        quest: 'The Loremaster: "Three storms, three courts, and all of them bowing the same way. The spirits have a king. Every spell in my books was copied down by somebody who watched it from a long way off, so whatever you know, expect it to know better."',
+        done: 'The throne is empty. The spirits have gone back to being weather.',
+        level: { w: 88, h: 56, rooms: [16, 22], roomW: [6, 14], roomH: [4, 9], monsters: 2.5 },
+        led: { frostJackal: 'frostAdept', cinderHound: 'flameAdept', sparkBat: 'stormAdept' },
+        // The valley's packs, each with its adept, adepts alone, and the
+        // shifting elemental from the door; mirror golems from 50, the
+        // drake from 55. The valley's two golems as well: without them the
+        // first five floors held nothing big, and no more health than the
+        // valley's last (10,200 a floor before depth to its 11,100; 11,800
+        // with them, 14,800 on 50, 19,200 on 59).
+        weights: [
+          [49, { frostJackal: 1, cinderHound: 1, sparkBat: 0.8, flameAdept: 0.7, frostAdept: 0.7, stormAdept: 0.7, shifter: 2, iceGolem: 0.4, galvanicGolem: 0.4 }],
+          [54, { frostJackal: 0.9, cinderHound: 0.9, sparkBat: 0.7, flameAdept: 0.7, frostAdept: 0.7, stormAdept: 0.7, shifter: 1.9, iceGolem: 0.3, galvanicGolem: 0.3, mirrorGolem: 0.8 }],
+          [60, { frostJackal: 0.8, cinderHound: 0.8, sparkBat: 0.6, flameAdept: 0.7, frostAdept: 0.7, stormAdept: 0.7, shifter: 1.8, iceGolem: 0.2, galvanicGolem: 0.2, mirrorGolem: 0.8, drake: 0.7 }],
+        ],
+        // One adept of each element round the throne. bossDrop 'any': a
+        // sure piece against one of the three, at random.
+        boss: { k: 'maelstrom', room: 'throne', escorts: ['flameAdept', 'frostAdept', 'stormAdept'] }, bossDrop: 'any',
+      },
     },
 
     // Gold (test 7). Monsters carry it, grown with depth like their health
@@ -443,15 +483,56 @@
       // Keymaster's ~53 for ~51. At the monsters' own 0.08 it would be 5,
       // near half of every convict's blow.
       flatGrow: 0.05,
+      // What each kind of weapon and off-hand does (`gift` on its base; Tom,
+      // 2026-12-24: "I'm sure we can use more than Staffs", then "I like
+      // bonuses, but not penalties. So, small bonuses" and "allow these
+      // attributes to grow at deeper levels, getting close to being broken
+      // at much deeper levels"). One curve for all of them, by the depth the
+      // piece was found on: x (1 + giftGrow x (depth / 100) squared), so
+      // twice its start on 50 and five times on 100. Slow, then steep. Too
+      // strong late? This one number; too strong everywhere, its `v`.
+      // Affixes grow in a straight line and add to each other; these
+      // multiply what the affixes made, which is why they start small.
+      giftGrow: 4,
       // Bases: what the piece is before affixes. w: how often it drops.
       // magic: never plain (rings and amulets are all affixes).
       bases: {
         // melee: the weapon's own damage, NOT grown with the depth found
         // (as a spell's power is not) (2026-12-17, worked out on tools/depth-table.js; ROADMAP "After the Warlord"); 8,
         // was 2 grown 15% a depth.
-        staff: { name: 'Staff', slot: 'weapon', price: 20, melee: 8, w: 2 },
-        buckler: { name: 'Studded buckler', slot: 'offhand', price: 60, armour: 2, flat: 1, w: 1 },
-        orb: { name: 'Orb', slot: 'offhand', price: 40, mp: 4, w: 1 },
+        // gift: { k: the mod it gives, v: at depth 1, step }. Every weapon
+        // has the staff's damage: none is worse at anything, each is better
+        // at one thing. The kinds of a slot share the weight the slot had
+        // (2 each) and its average price, so what drops and what it sells
+        // for did not move when they came in (2026-12-24).
+        //   blowMana: mana back for each blow with it (walking into a foe)
+        //   singleX:  spells that strike one foe (rules.js singleX)
+        //   ambushX:  weapon hits on the unaware; never a boss
+        //   weaponX:  all weapon damage, over Strength and Keen
+        staff: { name: 'Staff', slot: 'weapon', price: 20, melee: 8, w: 0.5, gift: { k: 'blowMana', v: 1, step: 1 } },
+        wand: { name: 'Wand', slot: 'weapon', price: 20, melee: 8, w: 0.5, gift: { k: 'singleX', v: 0.05, step: 0.01 } },
+        dagger: { name: 'Dagger', slot: 'weapon', price: 20, melee: 8, w: 0.5, gift: { k: 'ambushX', v: 0.15, step: 0.01 } },
+        maul: { name: 'Maul', slot: 'weapon', price: 20, melee: 8, w: 0.5, gift: { k: 'weaponX', v: 0.06, step: 0.01 } },
+        // The buckler and the orb grew with depth already, and keep to it.
+        buckler: { name: 'Studded buckler', slot: 'offhand', price: 60, armour: 2, flat: 1, w: 2 / 7 },
+        orb: { name: 'Orb', slot: 'offhand', price: 40, mp: 4, w: 2 / 7 },
+        // The tower shield's armour grows as armour does and then by the
+        // curve: 9% off a hit in light armour at depth 1, 15% on 45, 19% on
+        // 60, 33% on 100. No block: that is the buckler's.
+        tower: { name: 'Tower shield', slot: 'offhand', price: 50, w: 2 / 7, gift: { k: 'armour', v: 3, step: 1 } },
+        // reflect: that share of the shots that would have hit you go back.
+        // Counted, never rolled (rules.js hitHero), so you know which one.
+        mirror: { name: 'Mirror shield', slot: 'offhand', price: 50, w: 2 / 7, gift: { k: 'reflect', v: 0.10, step: 0.01 } },
+        // saveAll: off every spell's and skill's cost, under the epics'
+        // Thrift cap with them (`signatures.thrift.cap`). Drafted at 20%:
+        // Tom, "too powerful in its current form".
+        book: { name: 'Spellbook', slot: 'offhand', price: 50, w: 2 / 7, gift: { k: 'saveAll', v: 0.06, step: 0.01 } },
+        // riposteX: your next weapon hit after you dodge a melee blow.
+        parry: { name: 'Parrying dagger', slot: 'offhand', price: 50, w: 2 / 7, gift: { k: 'riposteX', v: 0.08, step: 0.01 } },
+        // lampX: all your damage to what stands in your light (rules.js
+        // hurt). light: under lightCap, like any other. It has a gift of its
+        // own because light alone is never chosen (Tom, at `glow` below).
+        lantern: { name: 'Lantern', slot: 'offhand', price: 50, light: 2, w: 2 / 7, gift: { k: 'lampX', v: 0.04, step: 0.01 } },
         cap: { name: 'Leather cap', slot: 'helm', price: 15, armour: 2, w: 2 },
         leggings: { name: 'Leggings', slot: 'legs', price: 20, armour: 3, w: 2 },
         boots: { name: 'Boots', slot: 'feet', price: 10, armour: 1, w: 2 },
@@ -694,7 +775,12 @@
       // Salvage 2, was 5 (2026-12-20): epics went from 2% to 10% of drops,
       // so at 5 a Warrens clear gave ~58 ingots (19 reforges) to today's
       // 12; at 2, ~23 (Tom: "Let's just cut salvage to 2 ingots").
-      forge: { salvage: { epic: 2 }, reforge: 3, offers: 3 },
+      // reshape (2026-12-24): what a rare or epic weapon or off-hand costs
+      // to become another kind of the same slot, keeping its affixes, its
+      // signature and its depth. With 4 weapons and 7 off-hands where there
+      // were 1 and 2, the kind you want is that much rarer; this keeps a
+      // piece already reforged from being junk the day a better kind drops.
+      forge: { salvage: { epic: 2 }, reforge: 3, offers: 3, reshape: 5 },
       // Epic signatures, one an epic, always for one school (Tom,
       // 2026-12-15). lv: one free mastery point in every spell of the
       // school, on top of the pool; each attribute still stops at 3, so
@@ -726,10 +812,14 @@
       // Rares are named, not described: two words. Epics too, from their
       // own lists: "Diadem of Ruin".
       epicA: ['Sorrow', 'Vigil', 'Ruin', 'Oath', 'Wake', 'Dirge', 'Hallow', 'Omen'],
-      epicB: { weapon: 'Reach', offhand: 'Bulwark', helm: 'Diadem', body: 'Raiment', legs: 'March', feet: 'Path', ring: 'Seal', amulet: 'Relic' },
+      epicB: { weapon: 'Reach', offhand: 'Bulwark', helm: 'Diadem', body: 'Raiment', legs: 'March', feet: 'Path', ring: 'Seal', amulet: 'Relic',
+        // By kind, where it has its own; else its slot's.
+        wand: 'Whisper', dagger: 'Fang', maul: 'Verdict', tower: 'Rampart', mirror: 'Gaze', book: 'Codex', parry: 'Answer', lantern: 'Beacon' },
       rareA: ['Storm', 'Grim', 'Dusk', 'Ember', 'Frost', 'Hollow', 'Bright', 'Raven', 'Ash', 'Iron', 'Pale', 'Wyrm'],
       rareB: { weapon: ['Branch', 'Rod', 'Spine'], offhand: ['Ward', 'Eye', 'Guard'], helm: ['Crown', 'Visor', 'Brow'], body: ['Mantle', 'Shell', 'Coat'],
-        legs: ['Greaves', 'Stride', 'Wraps'], feet: ['Tread', 'Step', 'Soles'], ring: ['Loop', 'Band', 'Coil'], amulet: ['Charm', 'Heart', 'Star'] },
+        legs: ['Greaves', 'Stride', 'Wraps'], feet: ['Tread', 'Step', 'Soles'], ring: ['Loop', 'Band', 'Coil'], amulet: ['Charm', 'Heart', 'Star'],
+        wand: ['Twig', 'Needle', 'Quill'], dagger: ['Thorn', 'Tooth', 'Sting'], maul: ['Hammer', 'Knell', 'Fist'], tower: ['Wall', 'Gate', 'Bastion'], mirror: ['Glass', 'Face', 'Pool'],
+        book: ['Pages', 'Verse', 'Folio'], parry: ['Catch', 'Hook', 'Retort'], lantern: ['Lamp', 'Wick', 'Glow'] },
     },
 
     // Sight. In the dark you see `infra` tiles (everyone's innate
@@ -765,6 +855,10 @@
       // in; the rest stand open, `held` of them with someone in. perCell:
       // monsters at most; hall: the share out in the halls. berth, as above.
       // The first draft's 48 doors a floor were to be all shut: a chore.
+      // halls (the Throne): a web of a few great rooms, always lit, with a
+      // pillar every 5 x 4 tiles. Lit, because which one to stop first is
+      // only a question if you can see them.
+      halls: { rooms: [8, 11], roomW: [14, 21], roomH: [9, 13], every: [5, 4] },
       cells: { wide: [4, 8], sealed: 0.12, knocked: 0.15, shut: [13, 17], quiet: 4, held: 14, perCell: 6, hall: 0.12, far: 0.7, berth: 8 },
       villages: { halls: [6, 8], hallW: [8, 14], hallH: [5, 9], round: [7, 11], apart: 6, doors: [1, 2], rocks: [26, 36], trees: 0.65, perHall: 12, outside: 0.2, perCamp: 4, camps: 16, far: 0.5, berth: 9 },
     },
@@ -1580,7 +1674,9 @@
     // down there, and by torchlight alone a vein was in view from a sixth
     // of its own room: most would have been walked past.
     vein: { blows: 4, ingots: 1, noise: 10, glint: 8 },
-    elements: { own: 0.5, split: 0.5, types: ['fire', 'cold', 'storm'], sear: { share: 0.3, turns: 3 }, bare: { storm: 0.5 } },
+    // coat, chills: what a monster that changes its element wears for each
+    // (the Throne), and how long the cold one's hits chill.
+    elements: { own: 0.5, split: 0.5, types: ['fire', 'cold', 'storm'], coat: { fire: '#ff8040', cold: '#90dcff', storm: '#f4e860' }, chills: 2, sear: { share: 0.3, turns: 3 }, bare: { storm: 0.5 } },
     // The bestiary (2026-12-22): kills of a kind before its page is whole.
     // Few, and nothing is paid for them: it is there to be read, and a
     // reward for filling it in would make it a grind.
@@ -1851,6 +1947,52 @@
       // but you can open them first, one at a time, while he sleeps: he
       // notices late (4), and the doors are as far from him as they can be.
       keymaster: { name: 'Keymaster', ch: 'K', color: '#ffd050', hp: 900, dmg: 22, speed: 1, detect: 4, ai: 'melee', xp: 320, gold: 180, family: 'gaoler', living: true, heavy: true, boss: true, armour: 0.2, opens: { every: 5 } },
+      // The Elemental Throne (2026-12-24). Health here is before the
+      // dungeon's `hard`. The adepts are one body (the shaman's and the
+      // witch's) with one trick each, and each trick is a piece of the
+      // boss: the mark that makes fire hurt more, the ice behind you, the
+      // caster you cannot walk up to.
+      // kindles: your own Kindled turned round, `x` more from the fire in
+      // every hit for `moves` of your moves, whoever's fire it is.
+      flameAdept: { name: 'Flame adept', ch: 'a', color: '#ff9050', hp: 53, dmg: 4.5, speed: 1, detect: 6, ai: 'ranged', range: 6, xp: 21, gold: 14, family: 'adept', living: true, element: 'fire', sears: true, kindles: { every: 4, moves: 4, x: 0.5 } },
+      // walls: two blocks of ice on your far side, which stop you as yours
+      // stop them (`foe`, rules.js iceAt).
+      frostAdept: { name: 'Frost adept', ch: 'a', color: '#a8e4ff', hp: 53, dmg: 4.5, speed: 1, detect: 6, ai: 'ranged', range: 6, xp: 21, gold: 14, family: 'adept', living: true, element: 'cold', walls: { every: 4, n: 2, turns: 4, blows: 2 } },
+      // blinks: with you within `near`, to a tile `to` tiles from you.
+      stormAdept: { name: 'Storm adept', ch: 'a', color: '#e8e480', hp: 53, dmg: 4.5, speed: 1, detect: 6, ai: 'ranged', range: 6, xp: 21, gold: 14, family: 'adept', living: true, element: 'storm', blinks: { near: 2, every: 4, to: [4, 6] } },
+      // shifts: one element at a time, the next one after `every` of its
+      // actions, always in the order fire, cold, storm (`wears`, rules.js
+      // MT): its colour, what it resists and what its hits do all follow.
+      shifter: { name: 'Shifting elemental', ch: 'E', color: '#d0c0e0', hp: 88, dmg: 7, speed: 1, detect: 6, ai: 'melee', xp: 25, gold: 16, family: 'elemental', living: false, shifts: { every: 3 } },
+      // mirror: resists the school that struck it last by this much, any
+      // school, until another strikes it. The first thing that resists
+      // Shadow and arcane, so it has no armour as well.
+      mirrorGolem: { name: 'Mirror golem', ch: 'G', color: '#d8e0e8', hp: 289, dmg: 16, speed: 0.5, detect: 4, ai: 'melee', xp: 88, gold: 47, family: 'elemental', living: false, heavy: true, drop: 0.5, mirror: 0.4 },
+      // twin: two of the elements. It wears one, resists the other by this
+      // much, and changes over with each breath.
+      drake: { name: 'Twin drake', ch: 'D', color: '#e0b0ff', hp: 300, dmg: 13, speed: 1, detect: 6, ai: 'melee', xp: 95, gold: 60, family: 'dragon', living: true, heavy: true, drop: 0.6, armour: 0.3, twin: 0.25, breath: { every: 3, range: 4, x: 1.5 } },
+      // Maelstrom (Tom, 2026-12-24: "I'm thinking about having the final
+      // boss use elemental spells to fight us, turning the tables a bit").
+      // It wears one element and changes at each third of its health, in an
+      // order of its own each time you meet it, and opens each with that
+      // element's combo, then again every `every` of its actions. All three
+      // take four actions: two that set up (`set` of its hit each), a
+      // breath, and the blow (`pay`). Get out of the way of the blow and it
+      // is `spent`: no action, and `open` times the damage from everything,
+      // for that many turns. Without that, standing still and casting beat
+      // stepping aside, whose two moves are two casts (scratch throne2.js).
+      // Fire's blow is smaller: the mark it sets first makes up the rest.
+      // Made deadlier before it was ever fought (Tom, 2026-12-24: "I haven't
+      // really been too nervous for any of the boss fights"): the blow from
+      // 300 to 400, no dodge chance against it (rules.js hitHero `sure`),
+      // and slowX, what a chill or a cripple leaves of its speed, 0.75 and
+      // not the usual half: Hamstring kept it to 7 turns in 14. More health
+      // only made the fight longer (ROADMAP, "The Elemental Throne").
+      // hide: turns out of its sight before it blinks to you, `to` tiles
+      // off. While it is awake you are in a fight wherever you are, or two
+      // turns behind a pillar would be a rest (hero.mpRest).
+      maelstrom: { name: 'Maelstrom', ch: 'Ψ', color: '#d8c8ff', hp: 997, dmg: 17.5, speed: 1, detect: 6, ai: 'caster', range: 10, xp: 420, gold: 240, family: 'elemental', living: false, heavy: true, boss: true, they: 'it', armour: 0.2, glows: true, slowX: 0.75,
+        casts: { every: 6, set: 0.3, pay: { fire: 3.2, cold: 4, storm: 4 }, spent: 2, open: 1.5, hide: 3, to: [3, 5], warn: 2, blows: 2, kindle: { moves: 5, x: 0.5 }, cloud: { radius: 2, turns: 4 } } },
       magister: { name: 'Hollow Magister', ch: 'Ω', color: '#c890ff', hp: 560, dmg: 28, speed: 0.75, detect: 6, ai: 'melee', xp: 80, gold: 60, family: 'undead', living: false, heavy: true, boss: true, armour: 0.3 },
     },
   };

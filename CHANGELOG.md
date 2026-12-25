@@ -1,5 +1,49 @@
 # Descendant: what changed
 
+## 1.9 (25 December)
+
+**A new dungeon: the Elemental Throne**
+- Depths 45 to 60, open once all three ends of the valley are cleared. The
+  Loremaster sends you. Everything in it is tougher than in the valley, and
+  worth more.
+- **Fire, cold and storm together.** The packs you know each have an adept
+  behind them now: one makes fire hurt you more, one raises ice across your
+  way out, one is gone when you reach it. Choose which to stop first.
+- **Great lit halls full of pillars**, so there is nearly always something
+  to step behind.
+- Deeper down: a golem that shrugs off whatever hit it last, and drakes
+  that breathe two elements in turn.
+- **The Maelstrom** at the bottom fights with your own spells, in the order
+  you would cast them. Everything it is about to do is marked in red. Be
+  somewhere else when it lands, and it is wide open for two turns. The end
+  of a combo hits very hard and your dodge chance won't save you from it,
+  and slowing it works half as well as on anything else.
+
+**Weapons and off-hands**
+- **Three new weapons: the wand, the dagger and the maul**, and the staff
+  has something of its own now. All hit equally hard, and each is better at
+  one thing. A wand is for spells that strike one foe, a dagger for what
+  hasn't noticed you, a maul for every weapon hit, and a staff gives a
+  little mana back for each blow.
+- **Five new off-hands**: the tower shield, the mirror shield that throws
+  shots back, the spellbook, the parrying dagger and the lantern.
+- These bonuses start small and grow faster and faster with the depth the
+  piece was found on. Staffs you already have get theirs too.
+- **The smith can reshape** a rare or epic weapon or off-hand into another
+  kind for 5 ingots. Everything else on it stays.
+
+**The screen**
+- **A sidebar** above the log with your stats, what you wear and what is in
+  your bag. Hover a piece for its card, click to wear it or take it off,
+  right-click to drop it. Changing gear still takes no turn.
+- **The Stats page** says how much of each attribute is your gear's, and
+  Totals is one full-width list with the sum behind every number.
+
+**Fixed**
+- The log always moves to the newest line now. It could get stuck above it.
+- Answering Blade could answer a sapper's keg you had dodged, and wreck
+  your experience count. It no longer does.
+
 ## 1.8 (24 December)
 
 **A new dungeon: the Iron Prison, East Wing**

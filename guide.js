@@ -13,7 +13,23 @@
 // `q` is what the line has done: { conquer, shadow, smith, lore }.
 (function (root) {
   const B = typeof module !== 'undefined' ? require('./balance.js') : root.BAL;
+  // What each kind of weapon and off-hand is for, in a line. The numbers are
+  // on the item: they grow with the depth it was found on.
+  const KINDS = {
+    staff: 'Gives back a little mana each time you walk into something and hit it',
+    wand: 'Spells that strike one foe hit harder: ones like Bolt and Fireball, not ones with a blast, a cone or a chain',
+    dagger: 'Weapon hits land harder on what hasn\'t noticed you. Never a boss',
+    maul: 'Every weapon hit lands harder, skills included',
+    buckler: 'A little armour, and a few points off every hit: best against many small ones',
+    tower: 'Far more armour: best against big hits',
+    mirror: 'Every so many arrows and bolts, one goes back to whoever sent it. The top right says when',
+    orb: 'More mana to start a fight with',
+    book: 'Every spell and skill costs less: better than an orb in a long fight',
+    parry: 'Dodge a melee blow, and your next weapon hit lands harder',
+    lantern: 'You see further, and everything in your light takes more damage',
+  };
   const I = B.items, F = I.forge, H = I.heirloom, S = B.schools, W = B.shop;
+  const kind = (k) => [`<b>${I.bases[k].name}</b>`, KINDS[k]];
   const pct = (x) => `${Math.round(x * 100)}%`, num = (n) => n.toLocaleString('en-US');
   const col = (c, t) => `<b style="color:${c}">${t}</b>`, kb = (...k) => k.map((x) => `<kbd>${x}</kbd>`).join(' ');
   const ul = (...li) => `<ul>${li.filter(Boolean).map((x) => `<li>${x}</li>`).join('')}</ul>`;
@@ -79,7 +95,9 @@
         [rar('magic', 'Magic'), `${share('magic')}. ${span(I.rarity.magic.affixes)} bonuses`],
         [rar('rare', 'Rare'), `${share('rare')}. ${span(I.rarity.rare.affixes)} bonuses`],
         [rar('epic', 'Epic'), `${share('epic')}. ${span(I.rarity.epic.affixes)} strong bonuses, and a gift to one school that nothing else has`],
-      ])}<h3>Good to know</h3>${ul(
+      ])}<h3>Weapons</h3><p>All hit equally hard. Each is better at one thing, and more so the deeper it was found.</p>${table(['staff', 'wand', 'dagger', 'maul'].map(kind))}
+      <h3>Off-hands</h3>${table(['buckler', 'tower', 'mirror', 'orb', 'book', 'parry', 'lantern'].map(kind))}
+      <h3>Good to know</h3>${ul(
         'Armour cuts a share off every hit, and fades as you go deeper: keep replacing it.',
         `${I.bases.chain.name} and ${I.bases.plate.name.toLowerCase()} protect best but add ${I.bases.plate.spellCost} mana to every spell. In ${I.bases.plate.name.toLowerCase()} you cannot dodge.`,
         `Your bag holds ${I.bag} items until somebody makes your line a bigger one. Right-click an item in it to drop it. The merchant buys what you don't want.`,
@@ -141,6 +159,7 @@
         'He has set up a <b>Forge</b> in town. It has its own page on your sheet, and works between dives while your hero lives.',
         `<b>Salvage</b> an epic you don't want: it breaks into ${F.salvage.epic} ingots. The smith keeps them for your line, so a death doesn't take them.`,
         `<b>Reforge</b> any bonus on a rare or epic: ${F.reforge} ingots a try. You are offered it again at a new strength, or one of ${F.offers} others. Take one, or keep what you had.`,
+        `<b>Reshape</b> a rare or epic weapon or off-hand into another kind: ${F.reshape} ingots. Everything else on it stays.`,
         `<b>${H.smith.length} more heirloom places</b> are for sale on the Items page, from ${num(H.smith[0])} experience.`),
       first: 'Look twice before you salvage a deep epic. If two of its bonuses are right, the forge can fix the others, a few ingots at a time.',
       more: () => `<h3>Good to know</h3>${ul(
@@ -201,6 +220,20 @@
         'The halls are lit from end to end, so you can see who sleeps in them, and a crossbow can see you.')}`,
     },
     {
+      k: 'throne', title: `The ${B.dungeons.throne.name}`, open: (q) => q.throne, card: 'All three ends of the valley are quiet',
+      lead: () => ul(
+        `<b>A new dungeon</b>, the ${B.dungeons.throne.name}, on the Dungeons page: depths ${B.dungeons.throne.top} to ${B.dungeons.throne.bottom}. Everything in it is tougher than in the valley.`,
+        '<b>Fire, cold and storm are all here at once</b>, and they work together. The packs you know each have an <b>adept</b> behind them.',
+        `A ${col(B.monsters.flameAdept.color, 'flame adept')} kindles you, and all fire hurts more. A ${col(B.monsters.frostAdept.color, 'frost adept')} raises ice behind you. A ${col(B.monsters.stormAdept.color, 'storm adept')} is gone when you reach it.`,
+        'Most floors are <b>great lit halls full of pillars</b>. Two steps put one between you and almost anything that shoots.'),
+      first: 'Before you cast, choose which one to stop first. It is seldom the nearest.',
+      more: () => `<h3>Ice that isn't yours</h3>${ul(
+        `Ice with a red edge stops you. Hit it ${B.monsters.frostAdept.walls.blows} times to break it, or walk round.`,
+        `Cast ${B.spells.field.name} beside it and it becomes yours. ${B.spells.iceBurst.name} shatters it whoever it belongs to.`)}<h3>Changing elements</h3>${ul(
+        'Colour tells you what a changing monster is made of now: orange for fire, blue for cold, yellow for storm. What it resists changes with it.',
+        'All three hurt here, so resistance to all elements is worth more than a lot of one.')}`,
+    },
+    {
       k: 'alchemist', title: 'The alchemist', open: (q) => q.alchemist, card: 'The alchemist is free',
       lead: () => ul(
         `They sell <b>potions of resistance</b> on the Merchant page, ${num(W.wardFire.price)} gold each: fire, cold or storm, +${pct(W.wardFire.resist)} on top of your gear.`,
@@ -225,6 +258,20 @@
     t.sears ? `its hits burn you: ${pct(B.elements.sear.share)} of the hit again over ${B.elements.sear.turns} turns, less your fire resistance (only the biggest burn counts)` : null,
     t.element && B.elements.bare[t.element] != null ? `its hits go through ${pct(1 - B.elements.bare[t.element])} of your armour` : null,
     t.throws ? `hurls ${t.element === 'fire' ? 'fire' : 'boulders'} ${t.throwX ? `at ${pct(t.throwX)} of its hit` : 'just as hard'} from up to ${t.throws} tiles: get out of its sight, not out of its reach` : null,
+    t.shifts ? `wears one element at a time, and changes after every ${t.shifts.every} of its actions: fire, then cold, then storm. It resists what it wears by half, and hits with it` : null,
+    t.mirror ? `takes ${pct(t.mirror)} less from the school that hit it last, any school or your staff, until another hits it` : null,
+    t.slowX ? `chills and cripples slow it by ${pct(1 - t.slowX)}, not half` : null,
+    t.twin ? `made of two elements: it wears one, resists the other by ${pct(t.twin)} too, and changes over each time it breathes` : null,
+    t.kindles ? `every ${t.kindles.every} of its actions, kindles you: the fire in every hit does ${pct(t.kindles.x)} more for ${t.kindles.moves} of your moves` : null,
+    t.walls ? `every ${t.walls.every} of its actions, raises ${t.walls.n} blocks of ice on your far side, which stop you until they melt or you break them (${t.walls.blows} blows)` : null,
+    t.blinks ? `blinks away when you come within ${t.blinks.near} tiles, at most every ${t.blinks.every} of its actions` : null,
+    ...(t.casts ? [
+      'wears one element, resisting it by half, and changes at each third of its health, in an order drawn anew each time you meet it',
+      `opens each with a combo, and again every ${t.casts.every} of its actions. Fire: Flame, Fireball, then Ignite if it can see you. Cold: a ring of ice, open at two corners, that bursts ${t.casts.warn} turns later. Storm: a thundercloud on you, then lightning down a marked line`,
+      'the end of a combo is about four times its bolt, and your dodge chance does nothing against it: be somewhere else',
+      `if the end of a combo misses you, it is spent: ${t.casts.spent} turns of nothing, taking x${t.casts.open} damage`,
+      `hide from it for ${t.casts.hide} turns and it blinks to you`,
+    ] : []),
     t.fixed ? `strikes anything it sees within ${t.range} tiles: break the line, or get to it` : null,
     t.leap ? `leaps to your side from up to ${t.leap.range} tiles when it sees you${t.leap.strikes ? ', striking as it lands' : ''}, at most every ${t.leap.every} of its actions` : null,
     t.plants ? `every ${t.plants.every} of its actions, plants a conduit near you, ${t.plants.max} standing at most; they pay nothing, and go dark when it dies` : null,
@@ -244,7 +291,7 @@
     t.aura ? `its cold chills you within ${t.aura.radius} tiles of it, while it sees you (half speed)` : null,
     t.ward ? `every ${t.ward.every} of its actions, wraps the monster nearest you within ${t.ward.range} tiles of it in ice that takes the next ${pct(t.ward.share)} of its health in damage` : null,
     t.charge ? `charges along a row, column or diagonal from 2-${t.charge.range} tiles: x${t.charge.x} its hit, and you are thrown back ${t.charge.push}; then not for ${t.charge.every} of its actions` : null,
-    t.breath ? `breathes ${{ cold: 'frost', storm: 'lightning' }[t.element] || t.element} within ${t.breath.range} tiles every ${t.breath.every} of its actions: x${t.breath.x} its hit` : null,
+    t.breath ? `breathes ${{ cold: 'frost', storm: 'lightning' }[t.element] || t.element || 'what it wears'} within ${t.breath.range} tiles every ${t.breath.every} of its actions: x${t.breath.x} its hit` : null,
     t.digs ? 'digs through rock when the way round is long, or when its own kind are in the way' : null,
     t.keg ? `every ${t.keg.every} of its actions, lobs a keg beside you that goes off a turn later: x${t.keg.x} its hit on you, damage to every monster near it, and the rock round it falls in` : null,
     t.rusts ? `each bite that lands eats ${pct(t.rusts.per)} of your armour, up to ${pct(t.rusts.max)}, back once nothing is after you` : null,
@@ -316,6 +363,13 @@
     manacled: ['The chain is still round its wrist. The other end is not round anything.', 'It hooks you out of your doorway. Stay further off than the chain reaches, or let it come all the way to you.'],
     executioner: ['Patient. He looks at your neck, then at your health.', 'Drink before you are half dead, not after: that is when his axe starts to count. No armour on him at all, so everything works.'],
     keymaster: ['A ring of keys as big as a wheel, and four doors that only he is meant to open.', 'He sleeps deeply. Open his cells yourself first, one at a time from the far side of the room, and he has nobody to call. Wake him early and it is a race.'],
+    flameAdept: ['It draws a small burning sign in the air, and the sign looks at you.', 'Its mark does nothing by itself: the hounds and everyone else do the rest. Stop it before they arrive, or put a pillar between you.'],
+    frostAdept: ['It never seems to be aiming at you. It is looking just past your shoulder.', 'It shuts the way you came. Move sideways early, keep a second way out, and kill it before you need one.'],
+    stormAdept: ['It lets you get almost close enough.', 'Walking up to it is what it wants. Strike it from range, or straight after it blinks, while it cannot do it again.'],
+    shifter: ['It cannot decide what it is, and it is angry about it.', 'Watch its colour. Hold the spell it is resisting for a turn or two, and it will change into something that minds.'],
+    mirrorGolem: ['You can see yourself in it. You look tired.', 'Take turns: one school, then the other. If you only have one, a tap of your staff clears the glass.'],
+    drake: ['A whelp that nobody stopped in time. It has learned a second trick.', 'It breathes one element and then the other, so one kind of resistance is not enough. Stay out of its reach between breaths.'],
+    maelstrom: ['What the spirits call their king. Somebody watched it from far away once, and wrote down the first spell book.', 'You know these spells, so you know how they end. Keep a pillar near, get out of the way of the last one, and hit it while it is spent.'],
     undermaw: ['The miners dug until they reached the roof of its mouth.', 'Nothing reaches it underground, so spend your mana while it is up. Get off cracked ground at once: that is where it is going to be. A burn goes down with it.'],
   };
   // How many kills make a kind's page whole, and whether it is. An entry is
@@ -348,13 +402,15 @@
   }
   function entry(k, e, rosters) {
     const t = B.monsters[k], [what, how] = BEASTS[k], left = need(k) - e.n, grown = (v, d) => Math.round(v * (1 + B.spawn.depthGrow * (d - 1)));
+    // Health is times the dungeon's gate as well (balance.js `hard`).
+    const hard = (d) => (!t.boss && B.dungeons[d].hard) || 1;
     const upTo = (v, [a, b]) => { const x = grown(v, a), y = grown(v, b); return x === y ? `${x}` : `${x}–${y}`; };
     const where = rosters.filter(([, r]) => r[k]).map(([d, r]) => [d, r[k]]), depths = ([a, b]) => a === b ? `depth ${a}` : `depths ${a}–${b}`;
     const head = `<div class="card beast"><div class="big">${letter(t)}</div><div><b>${t.name}</b> <span class="muted small">${t.boss ? 'boss · ' : ''}${kindLine(t)}</span><div>${what}</div></div></div>
       <div class="muted small">${where.map(([d, r]) => `${B.dungeons[d].name}, ${depths(r)}`).join('; ')} · killed by your line: ${e.n}${e.old ? ' (counted since version 1.4)' : ''}</div>`;
     if (!knows(k, e)) return `<div class="guide">${head}<p class="muted">${left === 1 ? 'Kill it once' : `Kill ${left}`}${e.n ? ' more' : ''} to learn its health, its hit and how to fight it.</p></div>`;
     return `<div class="guide">${head}
-      <table><tr><td></td><td class="muted">Health</td><td class="muted">Hits for</td></tr>${where.map(([d, r]) => `<tr><td>${depths(r)[0].toUpperCase()}${depths(r).slice(1)}</td><td>${upTo(t.hp, r)}</td><td>${upTo(t.dmg, r)}</td></tr>`).join('')}</table>
+      <table><tr><td></td><td class="muted">Health</td><td class="muted">Hits for</td></tr>${where.map(([d, r]) => `<tr><td>${depths(r)[0].toUpperCase()}${depths(r).slice(1)}</td><td>${upTo(t.hp * hard(d), r)}</td><td>${upTo(t.dmg, r)}</td></tr>`).join('')}</table>
       ${ul(`${pace(t)}${t.ai === 'ranged' ? ` Shoots from up to ${t.range} tiles.` : ''} Notices you within ${t.detect}.`, ...tags(t).map((x) => `${x[0].toUpperCase()}${x.slice(1)}.`))}
       <div class="first"><b>How to fight it:</b> ${how}</div></div>`;
   }

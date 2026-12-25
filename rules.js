@@ -22,13 +22,23 @@
   // laid over, made once per kind, trait and drain and kept: the rest of
   // the rules read speed, armour, the aura and the rest off MT as for any
   // monster, so an elite needs nothing of its own anywhere else.
+  // The same for what changes its element (the Throne, 2026-12-24): the
+  // one it wears now (m.wears) is laid over its kind, so its colour, its
+  // resistance and what its hits do follow, and nothing else has to know.
   const eliteKinds = new Map();
+  const dressed = (T, m) => ({
+    ...T, element: m.wears, color: B.elements.coat[m.wears], ...(m.other ? { res: { [m.other]: T.twin } } : {}),
+    // The burn and the chill of the valley's own; Maelstrom's spells say
+    // for themselves what they leave on you.
+    ...(T.casts ? {} : m.wears === 'fire' ? { sears: true } : m.wears === 'cold' ? { chills: B.elements.chills } : {}),
+  });
   const MT = (m) => {
-    if (!m.elite) return B.monsters[m.k];
-    const key = `${m.k}|${m.elite}|${m.drain || 0}`;
+    if (!m.elite && !m.wears) return B.monsters[m.k];
+    const key = `${m.k}|${m.elite || ''}|${m.drain || 0}|${m.wears || ''}|${m.other || ''}`;
     let T = eliteKinds.get(key);
+    if (!T && !m.elite) eliteKinds.set(key, T = dressed(B.monsters[m.k], m));
     if (!T) {
-      const T0 = B.monsters[m.k], X = B.elites.traits[m.elite] || {};
+      const T0 = m.wears ? dressed(B.monsters[m.k], m) : B.monsters[m.k], X = B.elites.traits[m.elite] || {};
       T = { ...T0, name: `${X.name} ${T0.name.toLowerCase()}`, eliteOf: m.elite };
       if (X.speedX) T.speed = T0.speed * X.speedX;
       if (X.aura) T.aura = X.aura;
@@ -51,8 +61,10 @@
   const shutAt = (s, x, y) => x >= 0 && y >= 0 && x < s.w && y < s.h && s.walls[y * s.w + x] === 2;
   const monAt = (s, x, y) => s.mons.find((m) => m.x === x && m.y === y);
   // Frozen Field's blocks (s.ice: { x, y, left, hits }): stop movement,
-  // never sight or a spell.
+  // never sight or a spell. One marked `foe` is somebody else's (the
+  // Throne): it stops you as well, and takes the same blows to break.
   const iceAt = (s, x, y) => (s.ice || []).find((b) => b.x === x && b.y === y);
+  const foeIce = (s, x, y) => { const b = iceAt(s, x, y); return b && b.foe ? b : null; };
 
   // Bresenham: the tiles from a to b, both ends included.
   function line(x0, y0, x1, y1) {
@@ -275,12 +287,24 @@
   // level pays as an ordinary one would (Tom, 2026-12-16: "the per-kill
   // rate can drop as we increase monster density"); a boss pays in full.
   const payOf = (id) => 1 / (((DG(id).level || {}).monsters) || B.level.monsters || 1);
-  function mon(k, x, y, depth, pay = 1) {
+  // id: the dungeon, for its pay and its gate (`hard`); none for a boss.
+  function mon(k, x, y, depth, id) {
     // Health and damage grow by depthGrow; experience and gold by
     // rewardGrow (test 8; the same 8% since 2026-12-17).
-    const T = B.monsters[k], f = scale(depth), g = 1 + B.spawn.rewardGrow * (depth - 1) , hp = Math.round(T.hp * f);
-    const p = T.boss ? 1 : pay, xp = T.xp ? Math.max(1, Math.round(T.xp * g * p)) : 0;
-    return { id: ++ids, k, x, y, hp, max: hp, dmg: Math.round(T.dmg * f), xp, gold: Math.round((T.gold || 0) * g * p), awake: false, fresh: false, energy: 0 };
+    const T = B.monsters[k], mine = id && !T.boss, hard = mine ? DG(id).hard || 1 : 1;
+    const f = scale(depth), g = 1 + B.spawn.rewardGrow * (depth - 1), hp = Math.round(T.hp * f * hard);
+    const p = mine ? payOf(id) * hard : 1, xp = T.xp ? Math.max(1, Math.round(T.xp * g * p)) : 0;
+    const m = { id: ++ids, k, x, y, hp, max: hp, dmg: Math.round(T.dmg * f), xp, gold: Math.round((T.gold || 0) * g * p), awake: false, fresh: false, energy: 0 };
+    // What it wears first, and Maelstrom's order: from where it stands, so
+    // it is drawn anew each time you meet it and a level's own dice, which
+    // place everything else, are not touched.
+    if (T.shifts || T.twin || T.casts) {
+      const E = B.elements.types, i = x * 7 + y * 13 + depth, by = 1 + (Math.floor(i / 3) % 2), order = [0, 1, 2].map((n) => E[(i + n * by) % 3]);
+      m.wears = order[0];
+      if (T.twin) m.other = order[1];
+      if (T.casts) { m.order = order; m.phase = 0; }
+    }
+    return m;
   }
 
   // ---- items (test 12) ----
@@ -303,6 +327,9 @@
     const v = Math.max(A.step, roundTo((A.base + A.per * (depth - 1)) * (lo + (hi - lo) * roll), A.step));
     return +(A.max ? Math.min(A.max, v) : v).toFixed(2);
   }
+  // What a kind of weapon or off-hand is worth at the depth it was found on
+  // (balance.js giftGrow): x1 at first, x2 on 50, x5 on 100.
+  const giftX = (depth) => 1 + I.giftGrow * (depth / 100) ** 2;
   function itemMods(it) {
     const b = I.bases[it.base], g = 1 + I.grow * (it.depth - 1), m = {};
     if (b.armour) m.armour = Math.round(b.armour * g);
@@ -312,6 +339,8 @@
     if (b.flat) m.flat = Math.round(b.flat * (1 + I.flatGrow * (it.depth - 1)));
     if (b.spellCost) m.spellCost = b.spellCost;
     if (b.noDodge) m.noDodge = true;
+    if (b.light) m.light = b.light;
+    if (b.gift) { const { k, v, step } = b.gift; m[k] = (m[k] || 0) + +Math.max(step, roundTo(v * (k === 'armour' ? g : 1) * giftX(it.depth), step)).toFixed(2); }
     // An affix's max holds for items already found too (a save's 85% helm
     // reads 35%): the ceiling is a rule of the game, not of the roll.
     for (const { a, v } of it.affixes) { const A = I.affixes[a], k = A.mod; m[k] = +((m[k] || 0) + (A.max ? Math.min(A.max, v) : v)).toFixed(2); }
@@ -372,6 +401,9 @@
       it.mods = itemMods(it);
     }
   }
+  // The words a kind's rares and epics are named with: its own, or its slot's.
+  const epicWord = (base) => I.epicB[base] || I.epicB[I.bases[base].slot];
+  const rareWords = (base) => I.rareB[base] || I.rareB[I.bases[base].slot];
   // A new item. base and rarity may be forced (the merchant's are plain).
   function makeItem(r, depth, base, rarity) {
     base = base || pickW(r, Object.entries(I.bases).map(([k, b]) => [k, b.w]));
@@ -398,9 +430,9 @@
     if (rarity === 'epic') {
       const sigs = Object.keys(I.signatures), order = B.schools.order;
       it.sig = { k: sigs[Math.floor(r() * sigs.length)], school: order[Math.floor(r() * order.length)] };
-      it.name = `${I.epicB[b.slot]} of ${I.epicA[Math.floor(r() * I.epicA.length)]}`;
+      it.name = `${epicWord(base)} of ${I.epicA[Math.floor(r() * I.epicA.length)]}`;
     } else if (rarity === 'rare') {
-      const words = I.rareB[b.slot];
+      const words = rareWords(base);
       it.name = `${I.rareA[Math.floor(r() * I.rareA.length)]} ${words[Math.floor(r() * words.length)]}`;
     } else {
       const pre = it.affixes.find((x) => I.affixes[x.a].pre), suf = it.affixes.find((x) => !I.affixes[x.a].pre);
@@ -455,6 +487,24 @@
     delete it.reforge;
     it.mods = itemMods(it);
     return o && i >= 0 ? o.a : p.a;
+  }
+  // Reshaping (2026-12-24): a rare or epic weapon or off-hand made into
+  // another kind of its slot. Affixes, signature, light and depth stay; the
+  // base, and so its gift, changes, and the name's word for the kind with it
+  // (the same place in the new kind's list, so going back gives the old
+  // name). Not while a reforge waits for an answer.
+  const shapesOf = (it) => reforgeable(it) && (it.slot === 'weapon' || it.slot === 'offhand') ? Object.keys(I.bases).filter((k) => I.bases[k].slot === it.slot && k !== it.base) : [];
+  const canReshape = (it, base) => !!it && !it.reforge && shapesOf(it).includes(base);
+  function reshape(it, base) {
+    if (!canReshape(it, base)) return false;
+    if (it.rarity === 'epic') { const w = epicWord(it.base); if (it.name.startsWith(w + ' ')) it.name = epicWord(base) + it.name.slice(w.length); }
+    else {
+      const cut = it.name.lastIndexOf(' '), n = rareWords(it.base).indexOf(it.name.slice(cut + 1));
+      if (n >= 0) it.name = it.name.slice(0, cut + 1) + rareWords(base)[n];
+    }
+    it.base = base;
+    it.mods = itemMods(it);
+    return true;
   }
   // What an item is worth, and what the merchant pays for it.
   const valueOf = (it) => Math.round(I.bases[it.base].price * I.rarity[it.rarity].x * (1 + I.valueGrow * (it.depth - 1)));
@@ -511,7 +561,8 @@
     // school's % adds with Intelligence; they used to multiply.
     D.meleeX += K.meleeX || 0;
     // A shrine's Might multiplies the lot, here and in spellMult.
-    D.melee = Math.round((B.hero.melee + (K.melee || 0)) * (1 + D.meleeX) * mightX(H));
+    // A maul multiplies it all, as Might does.
+    D.melee = Math.round((B.hero.melee + (K.melee || 0)) * (1 + D.meleeX) * (1 + (K.weaponX || 0)) * mightX(H));
     D.stats = st;
     return D;
   }
@@ -618,7 +669,8 @@
     if (m.planted) return;
     // A boss always leaves a rare (test 14); its first kill's prize, the
     // book, is the line's business and the game's (s.bossDown).
-    if (T.boss) out.push({ item: DG(s.dungeon).bossDrop ? wardItem(s.rand, s.depth, DG(s.dungeon).bossDrop) : makeItem(s.rand, s.depth, null, 'rare') });
+    const ward = DG(s.dungeon).bossDrop, E = B.elements.types;
+    if (T.boss) out.push({ item: ward ? wardItem(s.rand, s.depth, ward === 'any' ? E[Math.floor(s.rand() * E.length)] : ward) : makeItem(s.rand, s.depth, null, 'rare') });
     else if (m.elite) { let it = makeItem(s.rand, s.depth); if (it.rarity === 'normal') it = makeItem(s.rand, s.depth, null, 'magic'); out.push({ item: it }); }
     else if (s.rand() < (T.drop != null ? T.drop : D.item) * (s.itemShare != null ? s.itemShare : 1)) out.push({ item: makeItem(s.rand, s.depth) });
     if (s.rand() < D.potion) out.push({ pot: potionAt('heal', s.depth) });
@@ -661,9 +713,11 @@
   // An epic's thrift takes its share off the spell's own cost first.
   // Fire Heart (fire II): its buff, if running.
   const heartOf = (H) => (H && H.buffs && H.buffs.heart) || null;
-  // What a school's spells cost less: gear's Thrift, and Fire Heart's cut
-  // for fire, together never past 90%.
-  const thriftOf = (H, school) => Math.min(0.9, (kit(H)[school + 'Thrift'] || 0) + (school === 'fire' && heartOf(H) ? heartOf(H).save : 0));
+  // What a school's spells cost less: gear's Thrift and a spellbook's share,
+  // under Thrift's own cap together, and Fire Heart's cut for fire on top,
+  // the lot never past 90%.
+  const gearThrift = (H, school) => { const K = kit(H); return Math.min(I.signatures.thrift.cap, (K[school + 'Thrift'] || 0) + (K.saveAll || 0)); };
+  const thriftOf = (H, school) => Math.min(0.9, gearThrift(H, school) + (school === 'fire' && heartOf(H) ? heartOf(H).save : 0));
   // How much more a school's spells do now: Fire Heart, for fire. The
   // burn a hit sets is a share of the hit, so it is heated too.
   const heatOf = (H, school) => 1 + (school === 'fire' && heartOf(H) ? heartOf(H).hot : 0);
@@ -735,7 +789,7 @@
     for (let placed = 0, t = 0; placed < size && t < 60; t++) {
       const x = at[0] + ri(r, -2, 2), y = at[1] + ri(r, -2, 2);
       if (wall(s, x, y) || taken(x, y) || (x === at[0] && y === at[1]) || euclid({ x, y }, H) < 3) continue;
-      const m = mon(k, x, y, s.depth, payOf(s.dungeon));
+      const m = mon(k, x, y, s.depth, s.dungeon);
       m.hp = m.max = Math.round(m.hp * I.pack.hp); m.xp = Math.round(m.xp * I.pack.xp); m.guard = pk.owner;
       s.mons.push(m); placed++;
     }
@@ -791,12 +845,12 @@
     const want = ri(r, L.rooms[0], L.rooms[1]), doors = [];
     // A room of a set size, for a den or the Keymaster: placed first, while
     // there is space for it, and furnished once the hallways are dug.
-    if (L.piece) { const [rw, rh] = PIECES[L.piece]; rooms.push({ x: ri(r, 2, w - rw - 3), y: ri(r, 2, h - rh - 3), w: rw, h: rh, lit: true, [L.piece === 'vault' ? 'vault' : 'den']: true }); }
+    if (L.piece) { const [rw, rh] = PIECES[L.piece]; rooms.push({ x: ri(r, 2, w - rw - 3), y: ri(r, 2, h - rh - 3), w: rw, h: rh, lit: true, [L.piece === 'vault' || L.piece === 'throne' ? L.piece : 'den']: true }); }
     for (let a = 0; a < Math.max(300, 40 * want) && rooms.length < want; a++) {
       const rw = ri(r, L.roomW[0], L.roomW[1]), rh = ri(r, L.roomH[0], L.roomH[1]);
       const x = ri(r, 1, w - rw - 1), y = ri(r, 1, h - rh - 1);
       if (rooms.some((o) => x < o.x + o.w + 2 && o.x < x + rw + 2 && y < o.y + o.h + 2 && o.y < y + rh + 2)) continue;
-      rooms.push({ x, y, w: rw, h: rh, lit: r() < lit });
+      rooms.push({ x, y, w: rw, h: rh, lit: L.every ? true : r() < lit });
     }
     if (rooms.length < L.rooms[0]) return null;
     rooms.forEach((o, i) => {
@@ -825,16 +879,29 @@
     const near = spare.slice(0, rooms.length);
     for (let k = Math.max(1, Math.round(rooms.length * B.layouts.web.loops)); k > 0 && near.length; k--) { const [i, j] = near.splice(ri(r, 0, near.length - 1), 1)[0]; dig(rooms[i], rooms[j]); }
     if (L.piece) furnish(r, L.piece, { w, h, walls, roomOf, rooms, doors });
+    if (L.every) for (const o of rooms) if (!o.throne) pillars(w, walls, o);
     return { walls, roomOf, rooms, doors };
   }
+  // Pillars (the Throne), one tile each, every so many across and down.
+  // Counted from the middle, which they stand clear of on all sides, and
+  // never against a wall, so none can shut a hallway or cut a room.
+  function pillars(w, walls, o) {
+    const [ax, ay] = B.layouts.halls.every, [mx, my] = mid(o);
+    for (let y = o.y + 1; y < o.y + o.h - 1; y++) for (let x = o.x + 1; x < o.x + o.w - 1; x++) if ((x - mx + 2 + 10 * ax) % ax === 0 && (y - my + 2 + 10 * ay) % ay === 0) walls[y * w + x] = 1;
+  }
+  // Pillared halls (the Throne): the web, with a few great rooms for many.
+  const hallFloor = (r, L, lit) => webFloor(r, { ...L, ...B.layouts.halls }, lit);
   // The set pieces, inside sizes: a den's room (13 x 9, a walk one tile wide
   // round a chamber), the checkerboard's, and the Keymaster's (19 x 13, a
   // cell of 5 x 3 in each corner). A hallway aims at a room's middle row or
   // column, and these are laid over whatever was dug through them: a floor
   // cut in two by that is thrown away and made again (newLevel).
-  const PIECES = { den: [13, 9], checker: [13, 9], vault: [19, 13] };
+  // throne: Maelstrom's, all pillars (Tom: "a special room in the dungeon
+  // with pillars as well, to break line of sight").
+  const PIECES = { den: [13, 9], checker: [13, 9], vault: [19, 13], throne: [23, 15] };
   function furnish(r, kind, g) {
     const { w, walls, roomOf, rooms, doors } = g, o = rooms[0], at = (x, y) => y * w + x;
+    if (kind === 'throne') { pillars(w, walls, o); return; }
     // A room of its own inside: walls round it, and its doors, shut.
     const box = (b, ds) => {
       const n = rooms.push({ ...b, lit: true, shut: true }) - 1;
@@ -1004,7 +1071,7 @@
     }
     return { walls, roomOf, rooms, start, camps, trees, day: true };
   }
-  const FLOORS = { web: webFloor, caves: caveFloor, cells: cellFloor, villages: (r, L) => villageFloor(r, L, false), round: (r, L) => villageFloor(r, L, true) };
+  const FLOORS = { web: webFloor, halls: hallFloor, caves: caveFloor, cells: cellFloor, villages: (r, L) => villageFloor(r, L, false), round: (r, L) => villageFloor(r, L, true) };
   // The style of a floor: drawn by the dungeon's weights, a web where it
   // names none. A boss's floor is a web: every boss was tuned in a room.
   function styleOf(r, dg, depth) {
@@ -1051,6 +1118,7 @@
     const held = dg.dens && depth < dg.bottom && dg.captives && dg.captives[depth] && !(opts.rescued || {})[dg.captives[depth]];
     const layout = FLOORS[opts.layout] ? opts.layout : held ? 'web' : styleOf(r, dg, depth), cave = layout === 'caves', village = layout === 'villages' || layout === 'round', V = B.layouts.villages;
     const block = layout === 'cells', K = B.layouts.cells;
+    if (dg.boss && dg.boss.room && depth >= dg.bottom) L.piece = dg.boss.room;
     if (dg.dens && layout === 'web') L.piece = depth >= dg.bottom ? 'vault' : opts.piece || (held || r() >= B.den.checker ? 'den' : 'checker');
     // The rooms anything may be put in: not a den, nor the Keymaster's cells.
     const plain = (o) => !o.den && !(o.vault && o.cell);
@@ -1070,10 +1138,10 @@
       // and not an answer. A village's is in a hall, always, or a floor
       // could be crossed without a door opened.
       // In the Prison, never a den, and never a shut cell.
-      const open = rooms.filter((o) => plain(o) && !o.shut && !o.vault), start = made.start || open[ri(r, 0, open.length - 1)], sm = mid(start), d = dist(s, sm[0], sm[1]), walk = (o) => d[mid(o)[1] * w + mid(o)[0]];
+      const open = rooms.filter((o) => plain(o) && !o.shut && !o.vault && !o.throne), start = made.start || open[ri(r, 0, open.length - 1)], sm = mid(start), d = dist(s, sm[0], sm[1]), walk = (o) => d[mid(o)[1] * w + mid(o)[0]];
       const away = rooms.filter((o) => o !== start), top = Math.max(...away.map(walk));
       if (!isFinite(top)) continue;
-      const fars = away.filter((o) => plain(o) && !o.shut && walk(o) >= (village ? V.far : B.layouts.far) * top), far = L.piece === 'vault' ? rooms[0] : fars[ri(r, 0, fars.length - 1)];
+      const fars = away.filter((o) => plain(o) && !o.shut && walk(o) >= (village ? V.far : B.layouts.far) * top), far = L.piece === 'vault' || L.piece === 'throne' ? rooms[0] : fars[ri(r, 0, fars.length - 1)];
       if (!far) continue;
       // A floor tile of a room (a chamber's box has rock in it; a round
       // hall's corners are outside, and a camp is never in one).
@@ -1084,7 +1152,7 @@
       // nothing, with the boss in that room, whose death opens it.
       const bottom = depth >= dg.bottom, bossRoom = bottom && dg.boss ? far : null;
       if (!bottom) s.stairs.down = inside(far);
-      else if (bossRoom) s.bossAt = far.vault ? mid(far) : inside(far);
+      else if (bossRoom) s.bossAt = far.vault || far.throne ? mid(far) : inside(far);
       else if (dg.end === 'captive' && opts.captive) { const [cx_, cy_] = inside(far); s.captive = { x: cx_, y: cy_, who: 'merchant' }; }
       else s.portal = inside(far);
       // Up stairs: back a level; on the top level, to town once there is one.
@@ -1202,9 +1270,13 @@
         for (let placed = 0, t = 0; placed < size && t < 30 * size; t++) {
           const [x, y] = inside(room);
           if (!clear(x, y)) continue;
-          s.mons.push(mon(k, x, y, depth, payOf(id)));
+          s.mons.push(mon(k, x, y, depth, id));
           placed++;
         }
+        // Who leads that pack (the Throne): in the same room, and one of
+        // the floor's count.
+        const lead = dg.led && dg.led[k];
+        if (lead) for (let t = 0; t < 30; t++) { const [x, y] = inside(room); if (clear(x, y)) { s.mons.push(mon(lead, x, y, depth, id)); used++; break; } }
       }
       // The boss (test 14), asleep where the portal will open, his escort
       // round him at the pack guards' strength.
@@ -1213,11 +1285,13 @@
         s.mons.push(boss);
         // Guards at the pack guards' strength; the Keymaster's are locked in
         // his cells, one lot in each.
-        const guard = (k, x, y) => { const m = mon(k, x, y, depth, payOf(id)); m.hp = m.max = Math.round(m.hp * I.pack.hp); m.xp = Math.round(m.xp * I.pack.xp); m.escort = true; s.mons.push(m); };
+        const guard = (k, x, y) => { const m = mon(k, x, y, depth, id); m.hp = m.max = Math.round(m.hp * I.pack.hp); m.xp = Math.round(m.xp * I.pack.xp); m.escort = true; s.mons.push(m); };
         if (dg.boss.cells) {
           const lots = mix(dg.boss.cells);
           rooms.filter((o) => o.vault && o.cell).forEach((o, i) => { for (const [k, c] of Object.entries(lots[i])) for (let q = 0, t = 0; q < c && t < 80; t++) { const [x, y] = inside(o); if (clear(x, y)) { guard(k, x, y); q++; } } });
         }
+        // Maelstrom's: one adept of each element.
+        for (const k of dg.boss.escorts || []) for (let t = 0; t < 80; t++) { const [x, y] = inside(bossRoom); if (clear(x, y)) { guard(k, x, y); break; } }
         const want = dg.boss.n ? ri(r, dg.boss.n[0], dg.boss.n[1]) : 0;
         for (let placed = 0, t = 0; placed < want && t < 80; t++) {
           const [x, y] = inside(bossRoom);
@@ -1237,7 +1311,7 @@
           const [x, y] = inside(lair);
           if (!clear(x, y) || cheb({ x, y }, { x: px, y: py }) < 1) continue;
           if (L.piece === 'checker' && (x === lair.x || y === lair.y || x === lair.x + lair.w - 1 || y === lair.y + lair.h - 1)) continue;
-          const m = mon(k, x, y, depth, payOf(id)); m.den = true; s.mons.push(m); q++;
+          const m = mon(k, x, y, depth, id); m.den = true; s.mons.push(m); q++;
         }
         s.denAt = [px, py];
       }
@@ -1280,7 +1354,7 @@
         const E = B.elites, pool = s.mons.filter((m) => !MT(m).boss && !m.escort && !m.den), traits = Object.keys(E.traits);
         for (let ne = Math.floor(E.perLevel * L.monsters + r()); ne > 0 && pool.length; ne--) {
           const m = pool.splice(ri(r, 0, pool.length - 1), 1)[0], T = MT(m);
-          const ok = traits.filter((x) => !(x === 'unseen' && T.dives) && !(x === 'frost' && (T.aura || T.element === 'fire')) && !(x === 'unseen' && (T.lurks || T.fixed)));
+          const ok = traits.filter((x) => !(x === 'unseen' && T.dives) && !(x === 'frost' && (T.aura || T.element === 'fire' || T.shifts || T.twin)) && !(x === 'unseen' && (T.lurks || T.fixed)));
           m.elite = ok[ri(r, 0, ok.length - 1)];
           if (m.elite === 'soul') m.drain = Math.round(E.traits.soul.drain * scale(depth));
           m.hp = m.max = Math.round(m.hp * E.hp); m.dmg = Math.round(m.dmg * E.dmg);
@@ -1416,11 +1490,49 @@
     }
   }
 
+  // ---- what weapons and off-hands do (balance.js bases' `gift`) ----
+  // The word for what you strike with.
+  const weaponWord = (H) => H.gear && H.gear.weapon ? I.bases[H.gear.weapon.base].name.toLowerCase() : 'staff';
+  // A lantern: your light, not a lit room's, and in a clear line of it.
+  const lampOf = (s, m) => { const x = kit(s.hero).lampX || 0; return x && euclid(m, s.hero) <= lightOf(s.hero) + 0.5 && los(s, s.hero.x, s.hero.y, m.x, m.y) ? 1 + x : 1; };
+  // A wand: spells that strike one foe. Lance counts however many it goes
+  // through; Lightning, which takes the whole line, only when it found one
+  // (n: how many this cast struck). Anything with a blast, a cone, a cloud or
+  // a chain is not one of them, even on a monster standing alone.
+  const single = (sp) => sp.kind === 'attack' && !sp.martial && (sp.travel === 'line' || sp.travel === 'tile') && !sp.splash && !sp.jumps;
+  const singleX = (H, sp, n = 1) => single(sp) && (!sp.through || n === 1) ? 1 + (kit(H).singleX || 0) : 1;
+  // What a weapon hit on m does more, and why: a dagger on the unaware, a
+  // parrying dagger's answer (`ready`, taken by riposte below).
+  function edge(H, m, ready) {
+    const K = kit(H), out = [];
+    let x = 1;
+    if (K.ambushX && unaware(m)) { x *= 1 + K.ambushX; out.push(`from the dark: +${Math.round(K.ambushX * 100)}%`); }
+    if (ready && K.riposteX) { x *= 1 + K.riposteX; out.push(`riposte: +${Math.round(K.riposteX * 100)}%`); }
+    return { x, note: out.join('; ') };
+  }
+  // The opening a dodged blow left you, used up by asking.
+  const riposte = (H) => { const r = !!H.riposte; delete H.riposte; return r; };
+  const notes = (...xs) => xs.filter(Boolean).join('; ');
+
   // school: the school of the spell that struck, for an epic's drain.
-  function hurt(s, m, dmg, ev, src, note, school) {
+  // mine: your own doing, as every school's hit is; a blow of the weapon has
+  // no school and says so, a wisp's burst or a keg has neither.
+  function hurt(s, m, dmg, ev, src, note, school, mine = !!school) {
     // Already dead: a wisp's burst (blowUp) can kill a monster an area
     // spell has listed and not yet reached.
     if (m.hp <= 0) return;
+    // A lantern: more to what stands in your light, whatever hurts it. Here
+    // and nowhere before, so a burn (a share of the hit) is not lit twice.
+    if (mine && dmg > 0) dmg = Math.round(dmg * lampOf(s, m));
+    // A mirror golem, struck again by the school that struck it last. The
+    // whole of the cast that changes it lands in full (Ice Volley is four).
+    const K = MT(m), by = school || 'staff';
+    if (K.mirror && dmg > 0) {
+      if (m.mirror !== by) { m.mirror = by; m.mirrorAt = s.turn; }
+      else if (m.mirrorAt !== s.turn) { const w = Math.round(dmg * K.mirror); dmg -= w; note = [note, `mirrored, took ${w}`].filter(Boolean).join('; '); }
+    }
+    // Maelstrom, spent: open to everything.
+    if (m.slack > 0 && K.casts) { dmg = Math.round(dmg * K.casts.open); note = [note, 'spent'].filter(Boolean).join('; '); }
     // A frost shaman's ward (2026-12-19) soaks what lands, from any school.
     if (m.ward > 0 && dmg > 0) { const w = Math.min(m.ward, dmg); m.ward -= w; dmg -= w; note = [note, m.ward > 0 ? `ice took ${w}, ${m.ward} left` : `ice took ${w} and shattered`].filter(Boolean).join('; '); }
     m.hp -= dmg; m.found = true; wake(s, m, ev, false);
@@ -1436,7 +1548,7 @@
       for (let i = 0, made = 0; sp && made < sp && i < N8.length; i++) {
         const x = m.x + N8[i][0], y = m.y + N8[i][1];
         if (wall(s, x, y) || monAt(s, x, y) || iceAt(s, x, y) || (x === s.hero.x && y === s.hero.y)) continue;
-        const o = mon(m.k, x, y, s.depth, payOf(s.dungeon));
+        const o = mon(m.k, x, y, s.depth, s.dungeon);
         o.hp = o.max = Math.max(1, Math.round(o.hp / 2)); o.xp = Math.round(o.xp / 2); o.gold = Math.round(o.gold / 2);
         o.awake = true; o.fresh = true; o.found = true; s.mons.push(o); made++;
       }
@@ -1449,6 +1561,8 @@
       // The boss's death opens the way out where he fell (test 14).
       if (MT(m).boss) {
         s.portal = [m.x, m.y]; s.bossDown = true;
+        // Maelstrom's spells go out with it, whatever they were about to do.
+        delete s.gale; delete s.rime; delete s.fork;
         // What he planted goes with him. Health to 0 as well: this turn's
         // list of monsters, or a spell's, may still hold them.
         const left = s.mons.filter((o) => o.planted);
@@ -1768,7 +1882,9 @@
       for (const [dx, dy] of N8) for (let d = 1; d <= arms; d++) {
         const x = H.x + dx * d, y = H.y + dy * d, b = iceAt(s, x, y);
         if (wall(s, x, y)) break;
-        if (b) { b.left = left; b.hits = hits; renewed++; continue; }
+        // Somebody else's block becomes yours: Maelstrom's ring, taken over,
+        // is a fort and no longer about to burst.
+        if (b) { b.left = left; b.hits = hits; delete b.foe; delete b.ring; renewed++; continue; }
         if (monAt(s, x, y) || (s.captive && s.captive.x === x && s.captive.y === y) || (s.merchant && s.merchant.x === x && s.merchant.y === y)) continue;
         I.push({ x, y, left, hits }); raised++;
       }
@@ -1932,13 +2048,13 @@
       // The first shard's flight is already drawn (the cast's own bolt).
       if (i) ev.push({ t: 'bolt', from: [H.x, H.y], to: [cur.x, cur.y], color: sp.color });
       const m = cur, name = MT(m).name, brittle = m.chill > 0;
-      const raw = Math.max(1, Math.round((sp.power + (s.rand() * 2 - 1) * sp.spread) * X * (brittle ? 1 + sp.shatter : 1)));
+      const raw = Math.max(1, Math.round((sp.power + (s.rand() * 2 - 1) * sp.spread) * X * singleX(H, sp) * (brittle ? 1 + sp.shatter : 1)));
       const rs = resist(m, raw, sp.school, pi);
       hurt(s, m, rs.dmg, ev, sp.name + (brittle ? ' (shatter)' : ''), rs.note, sp.school);
       if (!struck.includes(m)) struck.push(m);
       last = m;
       if (m.hp > 0 && rs.effect) {
-        if (!(m.chill > 0)) ev.push({ t: 'hit', msg: `The ${name} is chilled: half speed for ${Math.round(sp.chill)} turns.` });
+        if (!(m.chill > 0)) ev.push({ t: 'hit', msg: `The ${name} is chilled: ${slowSaid(m)} for ${Math.round(sp.chill)} turns.` });
         m.chill = Math.max(m.chill || 0, Math.round(sp.chill));
       }
     }
@@ -2035,9 +2151,9 @@
     const melee = heroD(H).melee, pi = pierceOf(H, sp.school);
     for (const m of by) {
       if (m.hp <= 0) continue;
-      const x = sp.power * sp.around * (1 + (s.rand() * 2 - 1) * sp.spread);
-      const rs = resist(m, Math.max(1, melee * x), 'staff', (sp.bypass || 0) + pi);
-      hurt(s, m, rs.dmg, ev, `${sp.name}'s landing`, rs.note, sp.school);
+      const x = sp.power * sp.around * (1 + (s.rand() * 2 - 1) * sp.spread), E = edge(H, m);
+      const rs = resist(m, Math.max(1, melee * x * E.x), 'staff', (sp.bypass || 0) + pi);
+      hurt(s, m, rs.dmg, ev, `${sp.name}'s landing`, notes(rs.note, E.note), sp.school);
       addHit(s, k, ev);
       for (const u of learners(s, k)) addHit(s, u, ev);
     }
@@ -2057,12 +2173,13 @@
       : [monAt(s, a.x, a.y)].filter(Boolean);
     if (sp.kind === 'area') ev.push({ t: 'splash', at: [H.x, H.y], r: sp.reach - 0.5, color: sp.color });
     else if (struck.length) ev.push({ t: 'bolt', from: [H.x, H.y], to: [a.x, a.y], color: sp.color });
+    const ready = struck.length > 0 && riposte(H);
     for (const m of struck) {
       const w = sp.debuff ? weaknesses(m).slice(0, sp.debuffMax != null ? sp.debuffMax : Infinity) : [];
       const x = (sp.power + (sp.debuff || 0) * w.length) * (1 + (s.rand() * 2 - 1) * sp.spread);
-      const pi = pierceOf(H, sp.school);
-      const rs = resist(m, Math.max(1, melee * x), 'staff', (sp.bypass || 0) + pi);
-      hurt(s, m, rs.dmg, ev, sp.name + (w.length ? ` (${w.join(', ')}: +${Math.round(sp.debuff * w.length * 100)}%)` : ''), rs.note, sp.school);
+      const pi = pierceOf(H, sp.school), E = edge(H, m, ready);
+      const rs = resist(m, Math.max(1, melee * x * E.x), 'staff', (sp.bypass || 0) + pi);
+      hurt(s, m, rs.dmg, ev, sp.name + (w.length ? ` (${w.join(', ')}: +${Math.round(sp.debuff * w.length * 100)}%)` : ''), notes(rs.note, E.note), sp.school);
       // Exploit's refund (2026-12-17): mana back when the strike kills.
       if (sp.refund > 0 && m.hp <= 0) {
         const max = heroD(H).mp, back = Math.min(sp.refund, Math.max(0, max - H.mp));
@@ -2071,7 +2188,7 @@
       // Hamstring: crippled, half speed; a fresh one replaces a shorter one.
       if (sp.cripple && m.hp > 0) {
         m.crippled = Math.max(m.crippled || 0, Math.round(sp.cripple));
-        ev.push({ t: 'hit', msg: `The ${MT(m).name} is crippled: half speed for ${m.crippled} turns.` });
+        ev.push({ t: 'hit', msg: `The ${MT(m).name} is crippled: ${slowSaid(m)} for ${m.crippled} turns.` });
       }
     }
     // A hit for every monster struck, and for the school's utility skills.
@@ -2120,7 +2237,15 @@
         return [{ t: 'good', msg: 'The merchant spreads out his wares. (Buy from the panel; walk away to stop.)' }];
       }
       s.trading = false;
-      if (m) { const rs = resist(m, heroD(H).melee, 'staff'); hurt(s, m, rs.dmg, ev, 'Your staff', rs.note); }
+      if (m) {
+        const E = edge(H, m, riposte(H)), rs = resist(m, heroD(H).melee * E.x, 'staff'), max = heroD(H).mp;
+        // A staff gives a little mana back for each blow (the caster's use
+        // for it: until 2026-12-24 a weapon was four affixes on a stick).
+        // Before the blow, so a kill's Drain counts on top of it.
+        const back = +Math.min(kit(H).blowMana || 0, Math.max(0, max - H.mp)).toFixed(1);
+        if (back > 0) H.mp = +(H.mp + back).toFixed(1);
+        hurt(s, m, rs.dmg, ev, `Your ${weaponWord(H)}`, notes(rs.note, E.note, back > 0 && `+${back} mana`), undefined, true);
+      }
       // Your own ice does not stop you (2026-12-19): you walk over a block
       // as over floor, and it stays, a wall to them and not to you. (It
       // broke under you before, a turn, and the gap let them in.)
@@ -2128,6 +2253,12 @@
       // Into a shut door: it opens, and that is your turn.
       else if (shutAt(s, nx, ny)) { openDoor(s, nx, ny); ev.push({ t: 'muted', msg: 'You push the door open.' }); view(s); }
       else if (wall(s, nx, ny)) return [];
+      // Not yours, it does.
+      else if (foeIce(s, nx, ny)) {
+        const b = foeIce(s, nx, ny);
+        if (--b.hits > 0) ev.push({ t: 'muted', msg: `You hack at the ice: ${b.hits} more.` });
+        else { s.ice = s.ice.filter((o) => o !== b); ev.push({ t: 'good', msg: 'You break through the ice.' }); }
+      }
       else {
         H.x = nx; H.y = ny;
         if (H.buffs && H.buffs.tailwind) pace = 0.5;
@@ -2250,7 +2381,7 @@
           // kindle already did; the multiplier was priced with it).
           const cashed = sp.ignite ? burnLeft(m) : 0;
           if (sp.ignite) { m.burns = []; if (cashed) ev.push({ t: 'hit', msg: `The ${name}'s burns flare: ${Math.round(cashed)} of burn, x${+sp.ignite.toFixed(2)}, at once.` }); }
-          const raw = Math.max(1, Math.round((roll + (sp.ignite || 0) * cashed) * mult[i] * fx * heatOf(H, sp.school)));
+          const raw = Math.max(1, Math.round((roll + (sp.ignite || 0) * cashed) * mult[i] * fx * heatOf(H, sp.school) * singleX(H, sp, struck.length)));
           // A spell's own bypass (Lance, half: 2026-12-17) adds to an epic's
           // Pierce, as Exploit's does (strike).
           const pi = pierceOf(H, sp.school);
@@ -2262,7 +2393,7 @@
           // Chill: a fresh chill replaces a weaker one, never stacks.
           if (sp.chill) {
             m.chill = Math.max(m.chill || 0, Math.round(sp.chill));
-            ev.push({ t: 'hit', msg: `The ${name} is chilled: half speed for ${m.chill} turns.` });
+            ev.push({ t: 'hit', msg: `The ${name} is chilled: ${slowSaid(m)} for ${m.chill} turns.` });
           }
           // Burn: `burn` of this hit again, spread over burnTurns. Burns
           // stack: each fireball adds its own.
@@ -2316,7 +2447,8 @@
   // In a fight: an awake monster can see you (a line of sight, at any
   // distance; asleep or lost in the mist does not count).
   // Something underground is always a fight.
-  const inFight = (s) => !!(s.under && s.under.length) || s.mons.some((m) => m.awake && !tooFar(s, m) && los(s, m.x, m.y, s.hero.x, s.hero.y));
+  // So is Maelstrom, awake, wherever you hide.
+  const inFight = (s) => !!(s.under && s.under.length) || s.mons.some((m) => m.awake && MT(m).casts) || s.mons.some((m) => m.awake && !tooFar(s, m) && los(s, m.x, m.y, s.hero.x, s.hero.y));
   // Your speed now: Dexterity's, halved while a frost bite chills you.
   const heroSpeed = (H) => heroD(H).speed * (H.buffs && H.buffs.chill ? 0.5 : 1);
 
@@ -2358,7 +2490,7 @@
     for (const [b, v] of Object.entries(H.buffs || {})) {
       if (--v.left > 0) continue;
       delete H.buffs[b];
-      ev.push({ t: 'muted', msg: { ice2: 'Your ice armor 2 thaws: its armour and aura are gone.', tailwind: 'The tailwind dies down.', sense: 'Your sense of the monsters fades.', light: 'The ember light goes out.', ice: 'Your ice armor melts away.', chill: 'The chill leaves you.', stalk: 'You stop stalking.', aura: 'Your mana aura fades: your whole pool is yours again.', heart: 'Your fire heart cools.' }[b] });
+      ev.push({ t: 'muted', msg: { ice2: 'Your ice armor 2 thaws: its armour and aura are gone.', tailwind: 'The tailwind dies down.', sense: 'Your sense of the monsters fades.', light: 'The ember light goes out.', ice: 'Your ice armor melts away.', chill: 'The chill leaves you.', kindled: 'The fire on you goes out.', stalk: 'You stop stalking.', aura: 'Your mana aura fades: your whole pool is yours again.', heart: 'Your fire heart cools.' }[b] });
     }
     s.turn++; s.run.turns++;
     heroFire(s, ev, t);
@@ -2382,7 +2514,7 @@
   const rough = (s) => !!s.layout && s.layout !== 'web' && s.layout !== 'cells';
   // The next step of a run, or null where it ends.
   function runStep(s, dx, dy) {
-    const H = s.hero, open = ([a, b]) => !wall(s, H.x + a, H.y + b) && !monAt(s, H.x + a, H.y + b);
+    const H = s.hero, open = ([a, b]) => !wall(s, H.x + a, H.y + b) && !monAt(s, H.x + a, H.y + b) && !foeIce(s, H.x + a, H.y + b);
     if (open([dx, dy])) return [dx, dy];
     if (!rough(s) || monAt(s, H.x + dx, H.y + dy)) return null;
     return (dx && dy ? [[dx, 0], [0, dy]] : dx ? [[dx, -1], [dx, 1]] : [[-1, dy], [1, dy]]).find(open) || null;
@@ -2429,6 +2561,7 @@
     // "held 2 turns" means two turns it spends held, the first of them the
     // one right after the cast. Wearing off first cost Freeze a whole turn.
     kegs(s, ev, t);
+    groundSpells(s, ev, t);
     for (const m of [...s.mons, ...(s.under || [])]) {
       if (!(m.burns && m.burns.length)) continue;
       m.burnT = (m.burnT || 0) + t;
@@ -2457,7 +2590,7 @@
       // Speed is banked as energy, so a slowed rat (3 x 0.5) alternates one
       // move and two, and a slowed brute moves every fourth turn.
       // Crippled (Hamstring) slows the same, not on top: slowed is slowed.
-      m.energy += MT(m).speed * driven(m) * (m.chill > 0 || m.crippled > 0 ? B.spells.frost.slowX : 1) * t;
+      m.energy += MT(m).speed * driven(m) * (m.chill > 0 || m.crippled > 0 ? slowOf(m) : 1) * t;
       // Chill wears off by the monster's turn, so it also lasts more of
       // your actions when you are fast. A cripple likewise.
       if (m.chill > 0) m.chill = Math.max(0, m.chill - t);
@@ -2490,6 +2623,7 @@
       if (mends && m.awake && m.hp < m.max && !(m.burns && m.burns.length)) m.hp = Math.min(m.max, m.hp + Math.round(m.max * mends * t));
       if (m.kindled > 0) m.kindled = Math.max(0, m.kindled - t);
       if (m.frozen > 0) m.frozen = Math.max(0, m.frozen - t);
+      if (m.slack > 0) m.slack = Math.max(0, +(m.slack - t).toFixed(3));
     }
     // Ice melts by the monsters' turn too, after it, like the hold.
     if (s.ice && s.ice.length) {
@@ -2530,34 +2664,64 @@
 
   // A monster's hit on you, from its turn or its burst: dodge, armour and
   // resistance, ice, and what it leaves on you. True if it landed.
-  const SHOTS = ['shoots', 'throws its chain at', 'hurls fire at', 'hurls a boulder at', 'strikes', 'buffets'];
-  function hitHero(s, m, dmg, how, ev) {
+  // SWEEPS: what falls on a place, not aimed at you: no blade answers it.
+  const SWEEPS = ['bursts over', 'comes up under', 'comes down on'];
+  const SHOTS = ['throws fire at', 'throws frost at', 'throws lightning at', 'shoots', 'throws its chain at', 'hurls fire at', 'hurls a boulder at', 'strikes', 'buffets'];
+  // What a chill or a cripple leaves of a monster's speed: half, but for one
+  // that shrugs some of it off (balance.js maelstrom), and how to say so.
+  const slowOf = (m) => MT(m).slowX || B.spells.frost.slowX;
+  const slowSaid = (m) => slowOf(m) === 0.5 ? 'half speed' : `${Math.round((1 - slowOf(m)) * 100)}% slower`;
+  // sure: a blow with its own warning and its own way out, so no dodge
+  // chance and no Tailwind saves you from it: only being elsewhere does.
+  function hitHero(s, m, dmg, how, ev, sure) {
     const T = MT(m), H = s.hero, near = cheb(m, H) === 1;
     const name = m.as ? `The ${m.as}` : seesMon(s, m) ? `The ${T.name}` : 'Something', shot = SHOTS.includes(how);
     // Dexterity: a chance to dodge any attack, melee or arrow.
     // Tailwind (storm II): a share of what is shot goes astray.
-    if (shot && H.buffs && H.buffs.tailwind && s.rand() < H.buffs.tailwind.astray) { ev.push({ t: 'good', msg: `The wind turns ${name.toLowerCase()}'s shot aside.` }); return false; }
+    if (!sure && shot && H.buffs && H.buffs.tailwind && s.rand() < H.buffs.tailwind.astray) { ev.push({ t: 'good', msg: `The wind turns ${name.toLowerCase()}'s shot aside.` }); return false; }
     // Plate loses the dodge (noDodge).
-    if (!kit(H).noDodge && s.rand() < dodgeOf(H)) {
-      ev.push({ t: 'good', msg: how === 'bursts over' || how === 'comes up under' ? `You throw yourself clear${how === 'bursts over' ? ' of the burst' : ''}.` : `You dodge: ${name.toLowerCase()} ${shot ? 'shoots' : 'swings'} and misses.` });
+    if (!sure && !kit(H).noDodge && s.rand() < dodgeOf(H)) {
+      ev.push({ t: 'good', msg: SWEEPS.includes(how) ? `You throw yourself clear${how === 'bursts over' ? ' of the burst' : ''}.` : `You dodge: ${name.toLowerCase()} ${shot ? 'shoots' : 'swings'} and misses.` });
       // Answering Blade (shadow II): a dodged blow from beside you is
       // struck back, armour ignored. Arrows are not answered.
+      // (`as`: a keg, a spell's blast. Until 2026-12-24 a blade answered a
+      // dodged keg, "killed" the stand-in that threw the hit, and its
+      // missing experience made the hero's own NaN.)
       const ab = H.buffs && H.buffs.counter;
-      if (ab && !shot && near && m.hp > 0) {
+      if (ab && !shot && near && m.hp > 0 && !m.as) {
         const x = ab.power * (1 + (s.rand() * 2 - 1) * ab.spread);
         const rs = resist(m, Math.max(1, heroD(H).melee * x), 'staff', 1);
         hurt(s, m, rs.dmg, ev, 'Your answering blade', rs.note, 'assassination');
         addHit(s, 'counter', ev);
         for (const u of learners(s, 'counter')) addHit(s, u, ev);
       }
+      // A parrying dagger: the miss is your opening, for your own next
+      // weapon hit. The answering blade above neither takes it nor needs it.
+      if (!shot && near && !m.as && kit(H).riposteX) H.riposte = true;
       return false;
+    }
+    // A mirror shield: of the shots that got this far, its share goes back,
+    // on a count and not a roll, so the page can say which one is next.
+    // The whole shot, to whoever sent it. Not the wind (`buffets`), nor a
+    // warned blow (`sure`), nor what falls from above (never in SHOTS).
+    if (shot && !sure && !m.as && how !== 'buffets' && kit(H).reflect) {
+      H.mirror = +((H.mirror || 0) + kit(H).reflect).toFixed(2);
+      if (H.mirror >= 1) {
+        H.mirror = +(H.mirror - 1).toFixed(2);
+        ev.push({ t: 'bolt', from: [H.x, H.y], to: [m.x, m.y], color: '#dfe8f4' }, { t: 'good', msg: `Your mirror shield throws ${name.toLowerCase()}'s shot back.` });
+        if (m.hp > 0) { const rs = resist(m, dmg, T.element || 'staff'); hurt(s, m, rs.dmg, ev, 'Its own shot', rs.note); }
+        return false;
+      }
     }
     // An elemental monster's hit (2026-12-20): B.elements.split of it is
     // its element, cut by your matching resistance (resFire, resCold,
     // resStorm) and nothing else; the rest is physical, cut by armour.
     // A plain monster's hit is all physical, as ever. (Was resistance,
     // then armour, on the whole hit: see balance.js elements.split.)
-    const el = T.element ? Math.round(dmg * B.elements.split) : 0;
+    // Kindled (the Throne): the fire in it does more.
+    const lit = T.element === 'fire' && H.buffs && H.buffs.kindled;
+    let el = T.element ? Math.round(dmg * B.elements.split) : 0;
+    if (lit) { const more = Math.round(el * lit.x); el += more; dmg += more; }
     const res = T.element ? kit(H)[RES[T.element]] || 0 : 0;
     const elTook = Math.round(el * (1 - res)), resTook = el - elTook;
     // Storm's physical half meets only part of the armour (elements.bare).
@@ -2584,7 +2748,7 @@
     if (took > 0) s.lastHit = m.k;
     // What took what: armour, the shield, your resistance, when they took any.
     const cut = [armTook > 0 && `armour took ${armTook}`, shieldTook > 0 && `shield blocked ${shieldTook}`, resTook > 0 && `${T.element} resistance took ${resTook}`, skinTook > 0 && `stoneskin took ${skinTook}`].filter(Boolean).join(', ');
-    ev.push({ t: 'bad', msg: `${name} ${how} you for ${took}${cut ? ` (${cut})` : ''}${soaked ? ` (ice took ${soaked}${H.buffs.ice ? `, ${H.buffs.ice.absorb} left` : ' and shattered'})` : ''}.` });
+    ev.push({ t: 'bad', msg: `${name} ${how} you for ${took}${cut ? ` (${cut})` : ''}${lit ? ' (kindled)' : ''}${soaked ? ` (ice took ${soaked}${H.buffs.ice ? `, ${H.buffs.ice.absorb} left` : ' and shattered'})` : ''}.` });
     // A wraith's touch (test 14) drains mana with every hit that lands,
     // armour or no: ice and armour keep the body, not the mind.
     if (T.drain && H.mp > 0) {
@@ -2598,7 +2762,7 @@
     // or a rat's second and third bites would land at full speed.
     if (soaked > 0 && !shot && m.hp > 0 && resist(m, 1, 'cold').effect) {
       const fresh = !(m.chill > 0);
-      if (fresh) m.energy *= B.spells.frost.slowX;
+      if (fresh) m.energy *= slowOf(m);
       m.chill = Math.max(m.chill || 0, B.spells.ice.chill);
       if (fresh) ev.push({ t: 'hit', msg: `The ice bites back: ${name.toLowerCase()} is chilled.` });
     }
@@ -2617,6 +2781,142 @@
       if (H.rust > had) ev.push({ t: 'bad', msg: `It eats into your armour: ${Math.round(H.rust * 100)}% of it gone, for now.` });
     }
     return true;
+  }
+
+  // A blink (the storm adept; Maelstrom): to a free tile in clear sight of
+  // you, that many tiles away. True if there was one.
+  function blinkOff(s, m, [lo, hi], ev) {
+    const H = s.hero, at = [];
+    for (let dy = -hi; dy <= hi; dy++) for (let dx = -hi; dx <= hi; dx++) {
+      const p = { x: H.x + dx, y: H.y + dy }, far = euclid(p, H);
+      if (far >= lo && far <= hi + 0.5 && !wall(s, p.x, p.y) && !monAt(s, p.x, p.y) && !iceAt(s, p.x, p.y) && los(s, p.x, p.y, H.x, H.y)
+        && !(s.captive && s.captive.x === p.x && s.captive.y === p.y) && !(s.merchant && s.roomOf[p.y * s.w + p.x] === s.merchant.room)) at.push(p);
+    }
+    if (!at.length) return false;
+    const to = at[Math.floor(s.rand() * at.length)];
+    ev.push({ t: 'bolt', from: [m.x, m.y], to: [to.x, to.y], color: MT(m).color }, { t: 'warn', msg: `The ${MT(m).name} is gone, and then it is somewhere else.` });
+    m.x = to.x; m.y = to.y;
+    return true;
+  }
+
+  // ---- Maelstrom (balance.js; Tom, 2026-12-24) ----
+  // Its spells are ours, turned round. m.act: the step of the combo it is
+  // on (none between combos); m.comboT: its actions until the next. What it
+  // leaves on the ground keeps the world's time, as a keg does, so that a
+  // chill on it never shortens a warning: s.gale (the cloud), s.rime (the
+  // ring of ice, its blocks in s.ice), s.fork (the marked line).
+  const third = (m) => { const x = m.hp / m.max; return x > 2 / 3 ? 0 : x > 1 / 3 ? 1 : 2; };
+  // Out of the way of the blow: it stands open. One turn more than it says,
+  // since this turn takes one off.
+  function spend(s, m, ev) {
+    const C = MT(m).casts;
+    m.act = 0; m.slack = C.spent + 1; delete s.gale;
+    ev.push({ t: 'good', msg: `It hits nothing, and the Maelstrom is spent: x${C.open} damage for ${C.spent} turns. Now!` });
+  }
+  // The spell itself throws the hit, not the boss: a stand-in, as a keg's.
+  const spellOf = (m, as, p) => ({ k: m.k, wears: m.wears, as, x: p.x, y: p.y, hp: 1, awake: true });
+  function groundSpells(s, ev, t) {
+    if (!s.gale && !s.rime && !s.fork) return;
+    const H = s.hero, m = s.mons.find((o) => MT(o).casts);
+    if (!m) { delete s.gale; delete s.rime; delete s.fork; return; }
+    const C = MT(m).casts, blow = (as, p, x, how, sure) => hitHero(s, spellOf(m, as, p), Math.round(m.dmg * x), how, ev, sure);
+    const c = s.gale;
+    if (c) {
+      c.clock += t; c.left -= t;
+      if (c.clock >= 1 - 1e-9) {
+        c.clock -= 1;
+        if (euclid(H, c) <= C.cloud.radius + 0.5) { ev.push({ t: 'bolt', from: [H.x, H.y - 2], to: [H.x, H.y], color: MT(m).color }); blow('thundercloud', c, C.set, 'comes down on'); }
+      }
+      if (c.left <= 1e-9) delete s.gale;
+    }
+    if (s.rime && (s.rime.left -= t) <= 1e-9 && H.hp > 0) {
+      const blocks = (s.ice || []).filter((b) => b.ring), near = blocks.find((b) => cheb(b, H) <= 1);
+      delete s.rime; s.ice = (s.ice || []).filter((b) => !b.ring);
+      for (const b of blocks) ev.push({ t: 'splash', at: [b.x, b.y], r: 1, color: MT(m).color });
+      if (blocks.length) ev.push({ t: 'warn', msg: 'The ring of ice bursts!' });
+      if (near) blow('ice', near, C.pay.cold, 'bursts over', true); else spend(s, m, ev);
+    }
+    if (s.fork && (s.fork.left -= t) <= 1e-9 && H.hp > 0) {
+      const f = s.fork, in_ = f.tiles.some(([x, y]) => x === H.x && y === H.y);
+      delete s.fork;
+      ev.push({ t: 'bolt', from: [m.x, m.y], to: f.to, color: MT(m).color }, { t: 'warn', msg: 'Lightning comes down the line!' });
+      if (in_) blow('lightning', { x: H.x, y: H.y - 2 }, C.pay.storm, 'comes down on', true); else spend(s, m, ev);
+    }
+  }
+  // The ring: ice on every free tile round you but two opposite corners,
+  // the pair with the better way out. Through a corner you are clear of
+  // every block in two steps; a gap in a side takes three. False with no
+  // way out at all (a corner of a room): then it waits.
+  function ring(s, m, ev) {
+    const H = s.hero, C = MT(m).casts, free = (x, y) => !wall(s, x, y) && !monAt(s, x, y) && !iceAt(s, x, y);
+    const way = ([a, b]) => free(H.x + a, H.y + b) && free(H.x + 2 * a, H.y + 2 * b) ? 1 : 0;
+    const pairs = [[[1, 1], [-1, -1]], [[1, -1], [-1, 1]]].map((p) => [way(p[0]) + way(p[1]), p]).sort((a, b) => b[0] - a[0]);
+    if (!pairs[0][0]) return false;
+    const [g] = pairs[0][0] === pairs[1][0] && s.rand() < 0.5 ? [pairs[1][1]] : [pairs[0][1]];
+    let n = 0;
+    for (const [a, b] of N8) {
+      if (g.some(([p, q]) => p === a && q === b) || !free(H.x + a, H.y + b)) continue;
+      (s.ice = s.ice || []).push({ x: H.x + a, y: H.y + b, left: C.warn + 1, hits: C.blows, foe: true, ring: true }); n++;
+    }
+    if (!n) return false;
+    s.rime = { left: C.warn };
+    ev.push({ t: 'bad', msg: `Ice closes round you, open at two corners. It bursts in ${C.warn} turns: get out, and clear of it!` });
+    return true;
+  }
+  // The lightning's line: through you and on, three tiles wide, to the
+  // first wall or the end of its reach.
+  function fork(s, m, ev) {
+    const H = s.hero, T = MT(m), n = Math.ceil(T.range / Math.max(1, cheb(m, H))), dx = H.x - m.x, dy = H.y - m.y;
+    const on = [], tiles = [], seen = new Set();
+    // To you first, the line it sees you down, and then on past you.
+    for (const [x, y] of [...line(m.x, m.y, H.x, H.y).slice(1), ...line(H.x, H.y, H.x + dx * n, H.y + dy * n).slice(1)]) { if (wall(s, x, y) || cheb({ x, y }, m) > T.range) break; on.push([x, y]); }
+    for (const [x, y] of on) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+      const k = (y + b) * s.w + x + a;
+      if (seen.has(k) || wall(s, x + a, y + b) || (x + a === m.x && y + b === m.y)) continue;
+      seen.add(k); tiles.push([x + a, y + b]);
+    }
+    s.fork = { left: T.casts.warn, tiles, to: on[on.length - 1] };
+    ev.push({ t: 'bad', msg: `A line of light runs through you. Lightning in ${T.casts.warn} turns: get off it!` });
+  }
+  function castTurn(s, m, d, ev) {
+    const H = s.hero, C = MT(m).casts, held = m.frozen > 0;
+    if (m.comboT > 0) m.comboT--;
+    if (m.slack > 0) return;
+    // The next element once its health is past the third, after whatever it
+    // is in the middle of; one at a time, so that everyone meets all three.
+    if (!m.act && m.phase < third(m)) {
+      m.phase++; m.wears = m.order[m.phase]; m.comboT = 0;
+      ev.push({ t: 'splash', at: [m.x, m.y], r: 1, color: MT(m).color }, { t: 'warn', msg: `The Maelstrom turns to ${m.wears}.` });
+    }
+    const T = MT(m), el = m.wears, clear = euclid(m, H) <= T.range + 0.5 && los(s, m.x, m.y, H.x, H.y);
+    const bolt = (x) => { ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color }); return hitHero(s, m, Math.round(m.dmg * x), `throws ${{ fire: 'fire', cold: 'frost', storm: 'lightning' }[el]} at`, ev); };
+    if (!m.act && !(m.comboT > 0) && clear) { m.comboT = C.every; m.act = 1; m.hid = 0; combo(1); return; }
+    if (m.act) { combo(m.act); return; }
+    if (clear) { m.hid = 0; bolt(1); return; }
+    m.hid = (m.hid || 0) + 1;
+    if (!held && m.hid >= C.hide && blinkOff(s, m, C.to, ev)) { m.hid = 0; return; }
+    if (!held) step(s, m, d, (v, bv) => v < bv);
+    // Step n of the combo, and on to the next.
+    function combo(n) {
+      m.act = n === 4 ? 0 : n + 1;
+      if (el === 'fire') {
+        if (n === 1) {
+          if (bolt(C.set) && H.hp > 0) (H.buffs = H.buffs || {}).kindled = { left: C.kindle.moves, x: C.kindle.x };
+          ev.push({ t: 'bad', msg: 'Flame, a fireball, then Ignite. Get out of its sight!' });
+        } else if (n === 2) { if (clear && bolt(C.set) && H.hp > 0) setAlight(s, m, m.dmg, ev); }
+        else if (n === 3) ev.push({ t: 'warn', msg: 'The Maelstrom draws the fire in. Ignite comes next!' });
+        else if (!clear) spend(s, m, ev);
+        else { ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color }); hitHero(s, m, Math.round(m.dmg * C.pay.fire), 'ignites the fire on', ev, true); if (H.buffs) delete H.buffs.kindled; delete H.burn; }
+      } else if (el === 'cold') {
+        // Behind something before the ring could close: it closed on nothing.
+        if (n === 1) bolt(C.set);
+        else if (n === 2) { if (!clear) spend(s, m, ev); else if (!ring(s, m, ev)) { m.act = 2; bolt(1); } }
+        else if (n === 3 && clear) bolt(C.set);
+      } else {
+        if (n === 1) { s.gale = { x: H.x, y: H.y, left: C.cloud.turns, clock: 0 }; ev.push({ t: 'splash', at: [H.x, H.y], r: C.cloud.radius, color: T.color }, { t: 'bad', msg: 'A thundercloud gathers over your head, and it is not yours: get out from under it!' }); }
+        else if (n === 2) { if (!clear) spend(s, m, ev); else fork(s, m, ev); }
+      }
+    }
   }
 
   function monTurn(s, m, d, ev) {
@@ -2647,7 +2947,34 @@
       else if (seesMon(s, m)) ev.push({ t: 'muted', msg: `${name} hacks at the ice.` });
     };
     // Cooldowns, counted in the monster's own actions.
-    for (const c of ['wardT', 'chargeT', 'breathT', 'leapT', 'gustT', 'plantT', 'kegT', 'keysT', 'openT']) if (m[c] > 0) m[c]--;
+    for (const c of ['wardT', 'chargeT', 'breathT', 'leapT', 'gustT', 'plantT', 'kegT', 'keysT', 'openT', 'markT', 'iceT', 'blinkT']) if (m[c] > 0) m[c]--;
+    // A shifting elemental's next element, after so many actions in this.
+    if (T.shifts) {
+      const E = B.elements.types;
+      if (m.shiftT === 0) { m.wears = E[(E.indexOf(m.wears) + 1) % E.length]; m.shiftT = T.shifts.every; }
+      m.shiftT = (m.shiftT == null ? T.shifts.every : m.shiftT) - 1;
+    }
+    if (T.casts) { castTurn(s, m, d, ev); return; }
+    const inReach = T.range && euclid(m, H) <= T.range + 0.5 && clearLine;
+    // The flame adept's mark: no damage, and nothing to dodge.
+    if (T.kindles && !(m.markT > 0) && inReach && !(H.buffs && H.buffs.kindled)) {
+      m.markT = T.kindles.every; (H.buffs = H.buffs || {}).kindled = { left: T.kindles.moves, x: T.kindles.x };
+      ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color }, { t: 'bad', msg: `${name} kindles you: the fire in every hit does ${Math.round(T.kindles.x * 100)}% more, for ${T.kindles.moves} moves.` });
+      return;
+    }
+    // The frost adept's ice: the free tiles beside you furthest from it.
+    // Never while Maelstrom's ring is closed: it would plug the way out.
+    if (T.walls && !(m.iceT > 0) && inReach && !s.rime) {
+      const back = N8.map(([a, b]) => ({ x: H.x + a, y: H.y + b, far: (a * (H.x - m.x) + b * (H.y - m.y)) / Math.hypot(a, b) })).filter((p) => p.far > 0 && open(p.x, p.y)).sort((a, b) => b.far - a.far).slice(0, T.walls.n);
+      if (back.length) {
+        m.iceT = T.walls.every;
+        for (const p of back) (s.ice = s.ice || []).push({ x: p.x, y: p.y, left: T.walls.turns, hits: T.walls.blows, foe: true });
+        ev.push({ t: 'warn', msg: `${name} raises ice behind you.` });
+        return;
+      }
+    }
+    // The storm adept, with you too near.
+    if (T.blinks && !held && !(m.blinkT > 0) && euclid(m, H) <= T.blinks.near + 0.5 && blinkOff(s, m, T.blinks.to, ev)) { m.blinkT = T.blinks.every; return; }
     // The frost shaman's ward: the awake monster nearest you, within its
     // reach and sight, not already iced, wrapped in ice.
     if (T.ward && !(m.wardT > 0)) {
@@ -2767,6 +3094,7 @@
       m.breathT = T.breath.every;
       ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color });
       hit(Math.round(m.dmg * T.breath.x), `breathes ${{ cold: 'frost', storm: 'lightning' }[T.element] || 'fire'} on`);
+      if (T.twin) [m.wears, m.other] = [m.other, m.wears];
       return;
     }
     // The mammoth's charge: in a straight line, 2 to range tiles off, the
@@ -2895,12 +3223,12 @@
 
   const R = {
     shutAt, doorAt, openDoor, listen, packOf, placePack, heirlooms, heirPrice, RANK, DG, tooFar,
-    packRun, unpackRun, saveFile, readSaveFile, rng, line, los, wall, monAt, dist, euclid, cheb, sees, SPELLS, spell, grow, shrink, costCap, capOf, flight,
+    packRun, unpackRun, saveFile, readSaveFile, foeIce, rng, line, los, wall, monAt, dist, euclid, cheb, sees, SPELLS, spell, grow, shrink, costCap, capOf, flight,
     setUps, setSack, bagMax, veinAt, upLv, upPrice, learnX, keepShare, lastX, coneTiles, heartOf, thriftOf, heatOf, burnLeft, iceShards, armsOf, frostAura,
     hitsFor, earned, byHits, fitMastery, costOf, placedIn, freePoints, nextAt, inherit, kit, armourK, armourCut, afterArmour, castCost, priceOf, buy,
     curve, tiersOf, potionAt, pickPotion, noticeOf, unaware, weaknesses, iceAt, dodgeOf, inFight, freshMastery, freshHero, freshRun, freshStats, derived, placed, statPrice, newLevel, view, act, rest, castBlock, MT, armourOf, resist, wardItem, seesMon, resType, resOf, pierceOf, RES, heroSpeed, weightsAt, isUtility,
     boonOf, fadeBoons, runStep, runSides, runOpens, runWatch, schoolOf, lightOf, iceShell, sensed, auraX, spellMult, schoolSpells,
-    makeItem, itemMods, refreshItems, valueOf, sellPrice, salvageOf, slotAffixes, reforgeable, canReforge, reforgeOffers, startReforge, takeReforge, withMax, heroD, equip, unequip, sell, pickUp, lootName, shopName, shopPrice,
+    makeItem, itemMods, refreshItems, valueOf, sellPrice, salvageOf, slotAffixes, reforgeable, canReforge, reforgeOffers, startReforge, takeReforge, giftX, shapesOf, canReshape, reshape, single, singleX, gearThrift, weaponWord, withMax, heroD, equip, unequip, sell, pickUp, lootName, shopName, shopPrice,
   };
   if (typeof module !== 'undefined') module.exports = R; else root.RULES = R;
 })(this);

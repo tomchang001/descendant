@@ -25,7 +25,7 @@
   // its release landed on different elements and no click ever fired: the
   // slots could not be changed (Tom, 2026-12-14). A scripted .click() skips
   // press and release, which is why testing missed it.
-  for (const id of ['who', 'buffs', 'hpmp', 'tip', 'targetCard', 'bar0', 'bar1', 'pots', 'slotCard', 'sheet', 'shop', 'modal', 'itemCard']) {
+  for (const id of ['who', 'buffs', 'hpmp', 'tip', 'targetCard', 'bar0', 'bar1', 'pots', 'slotCard', 'sheet', 'shop', 'modal', 'itemCard', 'side']) {
     Object.defineProperty($(id), 'view', {
       get() { return this._view || ''; },
       set(h) { if (this._view !== h) { this._view = h; this.innerHTML = h; } },
@@ -238,15 +238,26 @@
   // A dungeon opens with the town, or (after) with another's conquest.
   // The Mines are the smith's to offer, and he can be left behind: the
   // Warrens fall without freeing him.
-  const dungeonOpen = (d) => d === 'trial' || (town() && (!DG(d).after || cleared(DG(d).after)) && (DG(d).giver !== 'smith' || rescued('smith')));
+  // The Throne waits for all three ends of the valley (`after`, a list).
+  const dungeonOpen = (d) => d === 'trial' || (town() && [].concat(DG(d).after || []).every(cleared) && (DG(d).giver !== 'smith' || rescued('smith')));
   const entries = (d) => [DG(d).top, ...(waypoints[d] || [])].filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b);
-  const canEnter = (d, depth) => !!B.dungeons[d] && dungeonOpen(d) && entries(d).includes(depth);
+  // The developer's way straight to a boss's floor (Tom, 2026-12-24: "it's
+  // slow for me to try it with so many levels"), for every dungeon open to
+  // the line. Only where the game is served from this machine (serve.js), so
+  // it can ship with the rest and no player on the site ever sees it. Not a
+  // waystone: it is never saved as one, so a save taken to the site has only
+  // the entries it earned. The floor itself is real: a win counts, so does
+  // a death.
+  const DEV = ['localhost', '127.0.0.1'].includes(location.hostname);
+  const devEntry = (d) => DEV && DG(d).boss && !entries(d).includes(DG(d).bottom) ? DG(d).bottom : null;
+  const canEnter = (d, depth) => !!B.dungeons[d] && dungeonOpen(d) && (entries(d).includes(depth) || (depth != null && depth === devEntry(d)));
   // What a level says as you arrive: where you are, and what is on it.
   function arrival() {
     const D = DG(s.dungeon), bits = [`${D.name}, depth ${s.depth} (${D.top}–${D.bottom}).`];
     if (s.layout === 'caves') bits.push('No halls here, only caves, and no light but yours.');
     else if (s.day) bits.push(`Open ground, and ${s.layout === 'round' ? 'huts' : 'halls'} standing on it.`);
     else if (s.layout === 'cells') bits.push('Long lamplit halls, with cells down both sides. Some of the doors are shut.');
+    else if (s.layout === 'halls') bits.push('Great halls, lit from end to end, and full of pillars.');
     else if (!s.rooms.some((o) => o.lit)) bits.push('Every room here is dark.');
     if (s.merchant) bits.push('A merchant keeps shop on this level.');
     if (s.waystone) bits.push('A waystone stands somewhere on this level.');
@@ -361,7 +372,7 @@
   // and the Cave of Abyss opens.
   function toTown(how) {
     const H = s.hero, D = R.heroD(H);
-    H.hp = D.hp; H.mp = D.mp; delete H.burn; delete H.rust; delete H.boons; delete H.wards; s.go = null; s.trading = false;
+    H.hp = D.hp; H.mp = D.mp; delete H.burn; delete H.rust; delete H.boons; delete H.wards; delete H.riposte; delete H.mirror; s.go = null; s.trading = false;
     const first = how === 'portal' && s.dungeon === 'trial' && !quests.conquer;
     if (first) quests.conquer = true;
     camp = true; sheet = false; page = 'dungeons'; target = null;
@@ -373,6 +384,7 @@
     s.bossDown = false;
     const d = s.dungeon, D = DG(d);
     if (cleared(d)) { say([{ t: 'good', msg: `${D.name} is quiet again. The portal home is open where ${B.monsters[D.boss.k].they || 'he'} fell.` }]); return; }
+    const before = B.dungeons.order.filter(dungeonOpen);
     quests.cleared = { ...(quests.cleared || {}), [d]: true };
     if (D.prize) {
       quests.books = [...(quests.books || []), D.prize];
@@ -387,12 +399,15 @@
     if (D.frees === 'loremaster') {
       quests.rescued = { ...(quests.rescued || {}), loremaster: true };
       say([{ t: 'r-rare', msg: 'Behind the warlord\'s throne, in a cage of spears, an old man looks up from a book he should not have been able to keep. "So the line still walks. Good. Take me home: there is a great deal your family was never told."' }]);
-      const opens = B.dungeons.order.filter((x) => DG(x).giver === 'loremaster').map((x) => `the ${DG(x).name}`);
+      const opens = B.dungeons.order.filter((x) => DG(x).giver === 'loremaster' && dungeonOpen(x)).map((x) => `the ${DG(x).name}`);
       if (opens.length) say([{ t: 'r-rare', msg: `He has work for your line, too: ${opens.join(', ')} (the Quests and Dungeons pages).` }]);
     }
     if (d === 'mines') say([{ t: 'r-rare', msg: `The smith keeps his word: a bigger chest. ${B.items.heirloom.mines.length} more heirloom places are for sale on the Items page.` }]);
     if (d === 'eastWing') say([{ t: 'r-rare', msg: `On his ring, among a hundred others, the key to a cabinet: ${rescued('alchemist') ? 'the alchemist\'s own' : 'an alchemist\'s, by the smell of it'}. ${rescued('alchemist') ? 'There' : 'Once they are free, there'} is a ${B.shop.wardAll.name.toLowerCase()} at the merchant's.` }]);
+    if (d === 'throne') say([{ t: 'r-rare', msg: 'The light goes out of the pillars one by one. "Then it is nobody\'s," says the Loremaster, when you tell it in town. "What it knew, I mean. The deep books, the ones I never dared to finish. Give me time."' }]);
     say([{ t: 'r-rare', msg: `${D.name} is conquered.` }]);
+    // The last of the three ends of the valley opens what lies behind them.
+    if (!before.includes('throne') && dungeonOpen('throne')) say([{ t: 'r-rare', msg: `All three ends of the valley are quiet, and something behind them is not. The Loremaster has one more place for you: the ${DG('throne').name} (the Quests and Dungeons pages).` }]);
   }
   // Retire (Tom, 2026-12-14): end the run by choice, and with it the
   // character: a new generation, as after a death (20% of the hits passed
@@ -471,6 +486,17 @@
     const o = it.reforge.offers[+n];
     if (where === 'worn') R.withMax(s.hero, () => R.takeReforge(it, +n)); else R.takeReforge(it, +n);
     gearMsg(o ? `The ${it.name} now has ${affixLine(o.a, o.v)}.` : `The ${it.name} keeps what it had.`);
+  }
+  // Reshape (2026-12-24): a weapon or off-hand made into another kind. A
+  // worn orb becoming a shield takes its mana with it: withMax.
+  function reshapeI(v) {
+    const [ref, base] = v.split('|'), { it, where } = itemOf(ref), cost = B.items.forge.reshape;
+    if (!forgeOpen() || !R.canReshape(it, base)) return;
+    if (ingots < cost) { say([{ t: 'warn', msg: `Reshaping takes ${cost} ingots; you have ${ingots}.` }]); draw(); return; }
+    const was = it.name;
+    ingots -= cost;
+    if (where === 'worn') R.withMax(s.hero, () => R.reshape(it, base)); else R.reshape(it, base);
+    gearMsg(`The smith makes the ${was} into a ${B.items.bases[base].name.toLowerCase()}, the ${it.name}: everything else on it stays (${cost} ingots, ${ingots} kept).`);
   }
   // Mark or unmark an heirloom (★): any item, any time, within the places.
   // In the chest (camp only), unmarking makes it ordinary gear that goes
@@ -604,7 +630,7 @@
     if (d < 0 ? canEdit() && R.shrink(mastery, k, a) : R.grow(mastery, k, a)) { save(); draw(); }
   }
   // ---- the guide (guide.js) ----
-  const deeds = () => ({ conquer: !!quests.conquer, shadow: !!(quests.books && quests.books.includes('assassination')), smith: rescued('smith'), lore: rescued('loremaster'), mines: dungeonOpen('mines'), prison: dungeonOpen('eastWing'), alchemist: rescued('alchemist') });
+  const deeds = () => ({ conquer: !!quests.conquer, shadow: !!(quests.books && quests.books.includes('assassination')), smith: rescued('smith'), lore: rescued('loremaster'), mines: dungeonOpen('mines'), prison: dungeonOpen('eastWing'), throne: dungeonOpen('throne'), alchemist: rescued('alchemist') });
   // A part of the game just opened: its card, once (Tom, 2026-12-22: the
   // log said the smith was free and never that he has a forge). Asked at
   // every draw, so it waits out whatever is in the way (another dialog, a
@@ -857,6 +883,7 @@
     const k = Math.round(T * zoom * dpr) / T;
     // Setting a canvas's size wipes it, so only when it changes.
     if (k !== sharp) { sharp = k; cv.width = Math.round(MW * k); cv.height = Math.round(MH * k); draw(); }
+    $('log').scrollTop = $('log').scrollHeight;
   }
   addEventListener('resize', fitPage);
   // The tile under the pointer, in the view (vx, vy) and on the map.
@@ -902,6 +929,8 @@
         asking = null; break;
       case 'sheet': sheet = !sheet; if (v) page = v; draw(); break;
       case 'page': page = v; backTo = null; draw(); break;
+      // The sidebar's headings: that page, whether the sheet is up or not.
+      case 'open': page = v; backTo = null; if (!camp) sheet = true; draw(); break;
       case 'news': newsAt = v; draw(); $('sheet').scrollTop = 0; break;
       case 'guide': guideAt = v; draw(); $('sheet').scrollTop = 0; break;
       case 'beast': beastAt = v; draw(); break;
@@ -924,6 +953,7 @@
       case 'salvage': salvageI(+v); break;
       case 'reforge': reforgeI(v); break;
       case 'retake': takeReforgeI(v); break;
+      case 'reshape': reshapeI(v); break;
       case 'book': { const [c, t] = v.split(':'); buyBook(c, +t || 1); break; }
       case 'quaff': quaff(v); break;
       case 'slot': { const [bi, i] = v.split(':').map(Number); useSlot(bi, i); break; }
@@ -1018,11 +1048,13 @@
     pickSlot = b.dataset.v.split(':').map(Number); modal = 'pick'; draw();
   });
   // Right-click an item in the bag: drop it where you stand.
-  $('sheet').addEventListener('contextmenu', (ev) => {
-    const b = ev.target.closest('[data-do="equip"]');
-    if (!b) return;
-    ev.preventDefault(); dropI(+b.dataset.v);
-  });
+  for (const id of ['sheet', 'side']) {
+    $(id).addEventListener('contextmenu', (ev) => {
+      const b = ev.target.closest('[data-do="equip"]');
+      if (!b) return;
+      ev.preventDefault(); dropI(+b.dataset.v);
+    });
+  }
   // Hovering any item (bag, worn, the merchant's) shows its card by the
   // pointer, compared with what it would replace.
   document.addEventListener('mouseover', (ev) => {
@@ -1116,6 +1148,33 @@
       cx.fillText(String(Math.max(1, Math.ceil(left - 1e-9))), (c.x + r + 1) * T - 4, (c.y - r) * T + 4);
       if (ch) { cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = 'bold 16px monospace'; cx.fillText(ch, C(c.x), C(c.y) + 1); }
     }
+    // Maelstrom's spells, before they land (balance.js casts): the ring of
+    // ice and where it will reach, the lightning's line, the cloud, and,
+    // while it gathers its Ignite, the line it sees you down. Red and
+    // numbered, as a keg is: the same sign for the same thing.
+    const omen = (tiles, left, at) => {
+      cx.fillStyle = 'rgba(255,90,70,.26)';
+      for (const [x, y] of tiles) if (!R.wall(s, x, y)) cx.fillRect(x * T + 1, y * T + 1, T - 2, T - 2);
+      cx.fillStyle = 'rgba(255,120,95,1)'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = 'bold 15px monospace';
+      cx.fillText(String(Math.max(1, Math.ceil(left - 1e-9))), C(at[0]), C(at[1]));
+    };
+    const king = s.mons.find((m) => R.MT(m).casts);
+    if (s.rime) {
+      const near = new Map();
+      for (const b of (s.ice || []).filter((b) => b.ring)) for (let y = b.y - 1; y <= b.y + 1; y++) for (let x = b.x - 1; x <= b.x + 1; x++) near.set(x + ',' + y, [x, y]);
+      const tiles = [...near.values()], at = tiles.find(([x, y]) => !R.wall(s, x, y) && !R.iceAt(s, x, y) && !(x === H.x && y === H.y));
+      if (at) omen(tiles, s.rime.left, at);
+    }
+    if (s.fork) omen(s.fork.tiles, s.fork.left, s.fork.to);
+    if (s.gale && king) {
+      const g = s.gale, r = R.MT(king).casts.cloud.radius;
+      cx.fillStyle = 'rgba(255,90,70,.16)'; cx.strokeStyle = 'rgba(255,120,95,.9)'; cx.setLineDash([2, 3]);
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (Math.hypot(dx, dy) <= r + 0.5 && !R.wall(s, g.x + dx, g.y + dy)) cx.fillRect((g.x + dx) * T, (g.y + dy) * T, T, T);
+      cx.beginPath(); cx.arc(C(g.x), C(g.y), (r + 0.5) * T, 0, 7); cx.stroke(); cx.setLineDash([]);
+    }
+    if (king && king.act && king.wears === 'fire' && R.los(s, king.x, king.y, H.x, H.y)) {
+      cx.strokeStyle = 'rgba(255,120,60,.9)'; cx.lineWidth = king.act; cx.beginPath(); cx.moveTo(C(king.x), C(king.y)); cx.lineTo(C(H.x), C(H.y)); cx.stroke(); cx.lineWidth = 1;
+    }
     // Frozen Field's blocks: pale ice, fainter once remembered, thinner
     // the fewer blows it has left.
     for (const b of s.ice || []) {
@@ -1123,7 +1182,8 @@
       if (!s.seen[i]) continue;
       const full = Math.round(R.spell(mastery, 'field').blows), a = s.vis[i] ? 0.25 + 0.35 * Math.min(1, b.hits / full) : 0.15;
       cx.fillStyle = `rgba(190,232,255,${a})`; cx.fillRect(b.x * T + 2, b.y * T + 2, T - 4, T - 4);
-      cx.strokeStyle = s.vis[i] ? '#e0f8ff' : '#6a7c88'; cx.strokeRect(b.x * T + 2.5, b.y * T + 2.5, T - 5, T - 5);
+      // One that is not yours, and stops you, has a red edge.
+      cx.strokeStyle = !s.vis[i] ? '#6a7c88' : b.foe ? '#ff8a78' : '#e0f8ff'; cx.strokeRect(b.x * T + 2.5, b.y * T + 2.5, T - 5, T - 5);
     }
     // Burning ground (the Cinder Fields): brighter the longer it has left,
     // a dull red where it is only remembered.
@@ -1240,6 +1300,8 @@
       if (m.elite) { cx.strokeStyle = B.elites.color; cx.lineWidth = 2; cx.beginPath(); cx.arc(C(m.x), C(m.y), T * 0.56, 0, 7); cx.stroke(); cx.lineWidth = 1; }
       if (m.ward > 0) { cx.strokeStyle = 'rgba(190,235,255,.8)'; cx.strokeRect(m.x * T + 2.5, m.y * T + 2.5, T - 5, T - 5); }
       if (m.frozen > 0) { cx.fillStyle = 'rgba(224,248,255,.18)'; cx.fill(); }
+      // Maelstrom, spent: a green ring, now is the time.
+      if (m.slack > 0) { cx.strokeStyle = '#70f090'; cx.lineWidth = 3; cx.beginPath(); cx.arc(C(m.x), C(m.y), T * 0.62, 0, 7); cx.stroke(); cx.lineWidth = 1; }
       cx.fillStyle = t.color; cx.font = 'bold 14px monospace';
       cx.fillText(t.ch, C(m.x), C(m.y) + 1);
       cx.fillStyle = '#400'; cx.fillRect(m.x * T + 2, m.y * T, T - 4, 3);
@@ -1364,7 +1426,7 @@
     // the hit): Fire Heart was missing, so a fire card under it read 8%
     // low (Tom, 2026-12-19: "Does my fire damage get reflected on the
     // spell details when Fire Heart is active?").
-    const heat = R.heatOf(s.hero, S.school), gearX = K[S.school + 'X'] || 0, X = R.spellMult(s.hero, S.school) * heat;
+    const heat = R.heatOf(s.hero, S.school), gearX = K[S.school + 'X'] || 0, wand = R.singleX(s.hero, S), X = R.spellMult(s.hero, S.school) * heat * wand;
     // Martial skills: a share of the weapon's damage, as it lands.
     const val = (a, p = R.spell(mastery, k)) => a === 'power' && S.martial ? `${Math.round(p.power * 100)}% weapon, ${Math.max(1, Math.round(D.melee * p.power * (1 - p.spread)))}–${Math.round(D.melee * p.power * (1 + p.spread))}`
       : a === 'power' ? `${Math.round((p.power - p.spread) * X)}–${Math.round((p.power + p.spread) * X)}${p.shards ? ' a shard' : p.travel === 'cloud' ? ' a strike' : ''}`
@@ -1414,7 +1476,7 @@
     // A hit that never grows (Ignite's: its mastery is the multiplier)
     // still says what it is, first, where every other card has Damage.
     const rows = (S.power && !S.martial && !('power' in S.grow) ? `<div class="row"><span class="lbl">Damage</span><span>${val('power')} <span class="muted">(fixed)</span></span><span></span></div>` : '')
-      + Object.keys(S.grow).map((a) => `<div class="row"><span class="lbl">${LABEL[a]}</span><span><span data-pv>${val(a)}</span> <span class="muted">(lv ${m[a]}/${cap(a)}${a === 'cost' && thrift ? `, −${Math.round(thrift * 100)}%${R.heartOf(s.hero) && S.school === 'fire' ? ' with Fire Heart' : ' gear'}` : ''}${a === 'cost' && K.spellCost ? `, +${K.spellCost} armour` : ''}${a === 'power' && gearX ? `, gear +${Math.round(gearX * 100)}%` : ''}${a === 'power' && heat > 1 ? `, with Fire Heart +${Math.round((heat - 1) * 100)}%` : ''})</span></span>
+      + Object.keys(S.grow).map((a) => `<div class="row"><span class="lbl">${LABEL[a]}</span><span><span data-pv>${val(a)}</span> <span class="muted">(lv ${m[a]}/${cap(a)}${a === 'cost' && thrift ? `, −${Math.round(thrift * 100)}%${R.heartOf(s.hero) && S.school === 'fire' ? ' with Fire Heart' : ' gear'}` : ''}${a === 'cost' && K.spellCost ? `, +${K.spellCost} armour` : ''}${a === 'power' && gearX ? `, gear +${Math.round(gearX * 100)}%` : ''}${a === 'power' && wand > 1 ? `, wand +${Math.round((wand - 1) * 100)}%${S.through ? ' on one foe' : ''}` : ''}${a === 'power' && heat > 1 ? `, with Fire Heart +${Math.round((heat - 1) * 100)}%` : ''})</span></span>
       <span>${btn(a, -1, canEdit() && m[a] > 0, '−')}${btn(a, 1, free > 0 && m[a] < cap(a), '+')}</span></div>`).join('');
     const fixed = [S.kind === 'self' ? 'on yourself' : null, S.kind === 'area' && !S.martial ? 'around you' : null, S.travel === 'lob' ? 'lobbed' : null, S.travel === 'cone' ? 'a cone from you' : null,
       S.martial && S.kind === 'attack' && S.travel !== 'leap' ? 'melee' : 'range' in S && !('range' in S.grow) ? `range ${S.minRange ? `${S.minRange}–` : ''}${S.range}` : null,
@@ -1437,6 +1499,9 @@
     // A shrine's boons first: they outlast everything else here.
     for (const [k, n] of Object.entries((!camp && H.boons) || {})) on.push(`<div style="color:${B.shrine.boons[k].color}" title="${B.shrine.boons[k].note}">${B.shrine.boons[k].name} · <b>this floor${n > 1 ? ` and ${n === 2 ? 'the next' : `${n - 1} more`}` : ''}</b></div>`);
     if (!camp && H.wards) on.push(`<div style="color:#a0f0b8" title="The alchemist's: until you leave this floor">Warded against ${Object.entries(H.wards).map(([c, v]) => `${c} +${Math.round(v * 100)}%`).join(', ')} · <b>this floor</b></div>`);
+    // What the hands are waiting to do. The shield counts, so it can say.
+    if (!camp && K.reflect) { const n = Math.max(1, Math.ceil((1 - (H.mirror || 0)) / K.reflect - 1e-9)); on.push(`<div style="color:#dfe8f4">Mirror shield: ${n === 1 ? '<b>throws the next shot back</b>' : `throws a shot back in <b>${n}</b>`}</div>`); }
+    if (!camp && K.riposteX && H.riposte) on.push(`<div style="color:#f0d890">Riposte ready: <b>+${pct(K.riposteX)}</b> on your next weapon hit</div>`);
     if (bf.sense) on.push(`<div style="color:${B.spells.sense.color}">Sensing ${bf.sense.radius} · <b>${bf.sense.left}</b></div>`);
     if (bf.light) on.push(`<div style="color:${B.spells.ember.color}">Ember light +${bf.light.plus} · <b>${bf.light.left}</b></div>`);
     if (bf.stalk) on.push(`<div style="color:${B.spells.stalk.color}">Stalking: notice −${bf.stalk.cut}, dodge +${Math.round(bf.stalk.dodge * 100)}% · <b>${bf.stalk.left}</b></div>`);
@@ -1448,6 +1513,15 @@
     if (bf.heart) on.push(`<div style="color:${B.spells.fireHeart.color}">Fire heart: fire −${Math.round(bf.heart.save * 100)}% mana, +${Math.round((bf.heart.hot || 0) * 100)}% damage · <b>${bf.heart.left}</b></div>`);
     if (bf.aura) on.push(`<div style="color:${B.spells.aura.color}">Mana aura: spells +${Math.round((bf.aura.x - 1) * 1000) / 10}%, ${Math.round(bf.aura.reserve * 100)}% held · <b>${bf.aura.left}</b></div>`);
     if (bf.chill) on.push(`<div style="color:${B.monsters.frostJackal.color}">Chilled: half speed · <b>${bf.chill.left}</b></div>`);
+    if (bf.kindled) on.push(`<div style="color:${B.spells.flame.color}">Kindled: the fire in a hit does ${Math.round(bf.kindled.x * 100)}% more · <b>${bf.kindled.left}</b></div>`);
+    if (!camp && !s.over) {
+      const king = s.mons.find((m) => R.MT(m).casts && m.awake), n = (x) => Math.max(1, Math.ceil(x - 1e-9)), warn = (t, x) => on.push(`<div style="color:#ff8a70">${t} · <b>${n(x)}</b></div>`);
+      if (s.rime) warn('The ice bursts: get out by a corner, and clear of it', s.rime.left);
+      if (s.fork) warn('Lightning down the line: get off it', s.fork.left);
+      if (s.gale) warn('Its thundercloud: get out from under', s.gale.left);
+      if (king && king.act && king.wears === 'fire') warn('Ignite: get out of its sight', 5 - king.act);
+      if (king && king.slack > 0) on.push(`<div style="color:#70f090">The Maelstrom is spent: x${R.MT(king).casts.open} damage · <b>${n(king.slack)}</b></div>`);
+    }
     if (H.burn && !camp) on.push(`<div style="color:${B.spells.fireball.color}">Burning: ${H.burn.per} a turn · <b>${H.burn.left}</b></div>`);
     if (H.rust && !camp) on.push(`<div style="color:${B.monsters.rustMite.color}">Rusted: ${Math.round(H.rust * 100)}% of your armour gone, back once nothing is after you</div>`);
     if (s.under && s.under.length && !camp) on.push(`<div style="color:#ff8a70">${s.under.some((m) => m.mark) ? 'The ground is cracking: be elsewhere' : 'Something is under the floor'} · <b>${Math.max(1, Math.ceil(Math.min(...s.under.map((m) => m.under)) - 1e-9))}</b></div>`);
@@ -1509,6 +1583,10 @@
       const tip = it.group ? `${tiers.filter((k) => H.pack[k] > 0).map((k) => `${B.shop[k].name} (${B.shop[k].note}): ${H.pack[k]}`).join('\n') || 'None carried.'}\n${pin ? `Drinks the ${B.shop[pin].name.toLowerCase()} while you have one.` : 'Drinks the smallest that covers the health you are missing, else the biggest.'} Right-click: ${pin ? 'the next, or back to that' : 'keep one tier'}.` : it.ward ? `${it.name}: ${it.note}` : '';
       return `<button data-do="quaff" data-v="${key}" class="slot pot" ${tip ? `title="${tip}"` : ''} ${n > 0 && !s.over && !camp ? '' : 'disabled'}><span class="key">${it.key.toUpperCase()}</span><span class="nm">${label}</span><b>×${pin ? H.pack[pin] || 0 : n}</b></button>`;
     }).join('');
+    // A full bag scrolls; wearing something must not send it back to the top.
+    const at = ($('side').querySelector('.bagcol .list') || {}).scrollTop || 0;
+    $('side').view = sideHtml();
+    if (at) $('side').querySelector('.bagcol .list').scrollTop = at;
     // The hovered slot's card, above the bars.
     const hk = slotHover && bars[slotHover[0]][slotHover[1]];
     $('slotCard').view = hk && castable().includes(hk) && !modal ? spellCard(hk) : '';
@@ -1545,14 +1623,19 @@
     if (modal === 'save') $('modal').view = saveHtml();
     if (modal === 'shrine') $('modal').view = shrineHtml();
 
-    // The log: redrawn only when something was said; pinned to the newest
-    // line unless scrolled up.
-    const box = $('log');
-    if (box.dataset.n !== String(log.length) || box.dataset.last !== (log[log.length - 1] || {}).msg) {
-      const pinned = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+    // The log: redrawn only when something was said, and then always at its
+    // newest line (Tom, 2026-12-25: in a turn-based game a new line means the
+    // player took a turn, and so is done reading back; a real-time game would
+    // want the opposite). It used to stay put when scrolled up,
+    // but a resize leaves it a little short of the end, which read as
+    // "scrolled up", and it stopped following. The last entry itself is
+    // compared, not its words: at the 500 lines kept, the same words twice
+    // looked like nothing new, and the second was never drawn.
+    const box = $('log'), last = log[log.length - 1];
+    if (box.shown !== log.length || box.last !== last) {
       box.innerHTML = log.map((e) => `<div class="t-${e.t}">${e.msg}</div>`).join('');
-      box.dataset.n = log.length; box.dataset.last = (log[log.length - 1] || {}).msg;
-      if (pinned) box.scrollTop = box.scrollHeight;
+      box.shown = log.length; box.last = last;
+      box.scrollTop = box.scrollHeight;
     }
     fadeUnder();
   }
@@ -1586,7 +1669,11 @@
     const col = (c) => `<b style="color:${B.schools[c].color}">${B.schools[c].name.toLowerCase()}</b>`, tags = GUIDE.tags(t);
     // Its leap, if it has one: when the next may come is what a Blink is
     // timed by.
-    const leapIn = t.dives && m.awake && m.upT > 0 ? ` <span style="color:${t.color}">Goes under in ${Math.max(1, Math.ceil(m.upT - 1e-9))}.</span>` : t.leap && m.awake ? ` <span style="color:${t.color}">${m.leapT > 1 ? `Leaps again in ${m.leapT} of its actions.` : 'Ready to leap.'}</span>` : '';
+    const El = (c) => `<b style="color:${B.schools[c].color}">${B.schools[c].name.toLowerCase()}</b>`, types = B.elements.types;
+    const changes = t.shifts && m.awake ? ` Turns to ${El(types[(types.indexOf(m.wears) + 1) % 3])} after ${m.shiftT == null ? t.shifts.every : m.shiftT} more of its actions.`
+      : t.mirror && m.mirror ? ` <span style="color:${t.color}">Mirrors ${m.mirror === 'staff' ? 'your staff' : `<b style="color:${B.schools[m.mirror].color}">${B.schools[m.mirror].name.toLowerCase()}</b>`}: ${Math.round(t.mirror * 100)}% less from it, until something else hits it.</span>`
+      : t.casts && m.slack > 0 ? ` <span style="color:#70f090">Spent: x${t.casts.open} damage from everything.</span>` : '';
+    const leapIn = changes || (t.dives && m.awake && m.upT > 0 ? ` <span style="color:${t.color}">Goes under in ${Math.max(1, Math.ceil(m.upT - 1e-9))}.</span>` : t.leap && m.awake ? ` <span style="color:${t.color}">${m.leapT > 1 ? `Leaps again in ${m.leapT} of its actions.` : 'Ready to leap.'}</span>` : '');
     if (m.guard) tags.unshift(`guards ${m.guard}'s pack: half again as hardy, twice the experience`);
     if (m.escort) tags.unshift('the boss\'s escort: half again as hardy, twice the experience');
     if (t.boss) tags.unshift('boss: its death opens the way out');
@@ -1603,8 +1690,20 @@
   // ---- items (test 12) ----
   // One line for each thing an item does, in a fixed order.
   const pct = (v) => Math.round(v * 100) + '%';
+  const GIFTS = {
+    blowMana: (v) => `+${v} mana for each blow with it`,
+    singleX: (v) => `+${pct(v)} to spells that strike one foe`,
+    ambushX: (v) => `+${pct(v)} weapon hits on the unaware`,
+    weaponX: (v) => `+${pct(v)} to all weapon hits`,
+    reflect: (v) => `Throws back ${pct(v)} of shots that would hit you`,
+    saveAll: (v) => `Spells and skills cost ${pct(v)} less mana`,
+    riposteX: (v) => `+${pct(v)} on your next weapon hit after dodging a melee blow`,
+    lampX: (v) => `+${pct(v)} damage to foes in your light`,
+  };
   const MOD = [
-    ['armour', (v) => `Armour ${v}`], ['flat', (v) => `Blocks ${v} of every hit`], ['melee', (v) => `Staff +${v} damage`], ['mp', (v) => `+${v} mana`],
+    ['armour', (v) => `Armour ${v}`], ['flat', (v) => `Blocks ${v} of every hit`], ['melee', (v) => `Weapon +${v} damage`], ['mp', (v) => `+${v} mana`],
+    // What a kind of weapon or off-hand does (balance.js bases' `gift`).
+    ...Object.entries(GIFTS),
     // Wisdom says its mana: it is all Wisdom does, and beside an orb's
     // "+24 mana" a bare "+4 Wisdom" can't be compared.
     ...B.stats.order.map((k) => [k, (v) => `+${v} ${B.stats.names[k]}${k === 'wis' ? ` (${v * B.stats.per.wis.mp} mana)` : ''}`]),
@@ -1652,50 +1751,83 @@
     if (!K.armour && !K.flat) return `<b>No armour</b>: every hit lands in full.${resLine}`;
     return `<b>Armour ${K.armour}</b>: cuts <b>${cutPct(K.armour)}%</b> of a hit on depth ${d}${K.flat ? `, then ${K.flat} off` : ''}. <span class="muted">The deeper the fight, the less a point of armour does; gear found deeper has more.</span>${resLine}`;
   }
+  // The hero as the pages should count them: the placed points as they stand
+  // (at camp the hero's own copy is the last dive's until the next one
+  // starts; found 2026-12-17: placing 8 Dexterity at camp left Totals at
+  // Dexterity 0), and at camp with nobody alive, none of the fallen's gear.
+  const me = () => camp && !alive() ? { stats: { ...stats }, gear: {}, bag: [], pack: {}, buffs: {} } : { ...s.hero, stats: { ...stats } };
   // Totals (Tom, 2026-12-16: "I want to know the total damage, dodge,
-  // weapon damage bonus, etc"): attributes and gear summed, with where each
-  // part comes from. Armour stays in Defence above. Schools listed: those in
-  // use, and any other the gear adds to.
+  // weapon damage bonus, etc"), and since 2026-12-25 this list, in this
+  // order, always all of it (Tom's): one number a row, then the sum that
+  // makes it. What a point of an attribute is made of is said beside the
+  // attribute, not again here. Armour is in Defence above; a skill's own
+  // damage is on its card.
   function totalsHtml() {
-    // The placed points as they stand: at camp the hero's own copy is the
-    // last dive's until the next one starts (found 2026-12-17: placing 8
-    // Dexterity at camp left Totals at Dexterity 0).
-    const H = { ...s.hero, stats: { ...stats } }, D = R.heroD(H), K = R.kit(H), st = D.stats, P = B.stats.per;
-    const row = (l, v, why) => `<div class="row"><span class="lbl">${l}</span><b>${v}</b><span class="muted" style="text-align:right">${why || ''}</span></div>`;
-    const parts = (xs) => xs.filter(([, v]) => v).map(([n, v]) => `${n} ${v}`).join(' · ');
-    const gearSt = (k) => K[k] ? ` (${stats[k]} placed + ${K[k]} gear)` : '';
+    const H = me(), D = R.heroD(H), K = R.kit(H), st = D.stats, P = B.stats.per, hx = B.hero, boon = B.shrine.boons;
+    const row = (l, v, why, c) => `<div class="tot"><span${c ? ` style="color:${c}"` : ''}>${l}</span><b>${v}</b><span class="muted">${why}</span></div>`;
+    // "30 base + 352 Constitution", the parts that are nothing left out.
+    const sum = (xs) => xs.filter(([, v]) => v).map(([n, v], i) => `${v < 0 ? '− ' : i ? '+ ' : ''}${per(Math.abs(v))} ${n}`).join(' ');
+    const at = (k, a) => (st[k] || 0) * (P[k][a] || 0);
+    const might = R.boonOf(H, 'might') ? ` · x${per(1 + boon.might.x)} Might` : '', bf = H.buffs || {};
+    const held = Math.round(D.mp - hx.mp - at('wis', 'mp') - (K.mp || 0));
     const out = [
-      row('Health', `${Math.round(D.hp)}`, parts([['base', B.hero.hp], ['Constitution' + gearSt('con'), Math.round(D.hp - B.hero.hp)]]) + ` · regen ${per(D.hpRegen)} a turn`),
-      row('Mana', `${Math.round(D.mp)}`, parts([['base', B.hero.mp], ['Wisdom' + gearSt('wis'), Math.round(D.mp - B.hero.mp - (K.mp || 0))], ['gear', K.mp]])
-        + ` · regen ${per(D.mpRegen)} a turn in a fight, +${Math.round(B.hero.mpRest * 100)}% out of one`),
-      row('Speed', `x${per(D.speed)}`, `actions a turn · Haste ${D.haste} (gear), x${per(1 + B.stats.curves.speed.max)} at most`),
-      row('Dodge', K.noDodge ? 'none' : `${Math.round(R.dodgeOf(H) * 100)}%`, K.noDodge ? 'plate is worn' : `Dexterity ${st.dex || 0}${gearSt('dex')}, each point worth less, never reaching ${Math.round(B.stats.curves.dodge.max * 100)}% by itself${H.buffs && H.buffs.stalk ? ` · Stalk +${Math.round(H.buffs.stalk.dodge * 100)}% on top` : ''}`),
-      row('Weapon', `${D.melee} a hit`, `(${B.hero.melee} base${K.melee ? ` + staff ${K.melee}` : ''}) x ${per(1 + D.meleeX)}: Strength ${st.str || 0}${gearSt('str')} +${Math.round((st.str || 0) * B.stats.per.str.meleeX * 100)}%${K.meleeX ? `, Keen +${Math.round(K.meleeX * 100)}%` : ''}`),
+      row('Health', Math.round(D.hp), sum([['base', hx.hp], ['Constitution', at('con', 'hp')]])),
+      row('Health regen', per(D.hpRegen), `a turn: ${sum([['base', hx.hpRegen], ['Constitution', at('con', 'hpRegen')], ['gear', K.hpRegen]])}`),
+      row('Mana', Math.round(D.mp), sum([['base', hx.mp], ['Wisdom', at('wis', 'mp')], ['gear', K.mp], [`held by ${[bf.aura && 'Mana Aura', bf.bridge && 'Whetted Mind'].filter(Boolean).join(' and ')}`, held]])),
+      row('Mana regen', per(D.mpRegen), `a turn in a fight${K.mpRegen ? ', from gear' : ''} · ${per(D.mpRegen + hx.mpRest * D.mp)} out of one`),
+      row('Speed', `x${per(D.speed)}`, `actions a turn: ${D.haste ? `${per(D.haste)} Haste from gear` : 'no Haste on your gear'}${R.boonOf(H, 'swift') ? ', and Swiftness' : ''} · x${per(B.stats.speedCap)} at most`),
+      row('Dodge', K.noDodge ? 'none' : `${Math.round(R.dodgeOf(H) * 100)}%`, K.noDodge ? 'plate is worn' : `${st.dex || 0} Dexterity${bf.stalk ? ` · ${Math.round(bf.stalk.dodge * 100)}% of it Stalk` : ''} · each point adds a little less than the last`),
+      row('Weapon damage', D.melee, `a hit: (${sum([['base', hx.melee], [R.weaponWord(H), K.melee]])}) x ${per(1 + D.meleeX)}${D.meleeX ? ` (${[st.str && `+${Math.round(at('str', 'meleeX') * 100)}% Strength`, K.meleeX && `+${Math.round(K.meleeX * 100)}% gear`].filter(Boolean).join(', ')})` : ''}${K.weaponX ? ` · x${per(1 + K.weaponX)} maul` : ''}${might}`),
     ];
-    // A martial skill's hit: its share of the weapon, with no weakness and
-    // with the most it counts (Exploit: two, since 2026-12-23).
-    for (const k of castable().filter((x) => B.spells[x].martial && B.spells[x].kind === 'attack')) {
-      const sp = R.spell(mastery, k), at = (w) => Math.round(D.melee * (sp.power + (sp.debuff || 0) * w));
-      const most = sp.debuffMax != null ? sp.debuffMax : 2, wk = `${most} weakness${most === 1 ? '' : 'es'}`;
-      out.push(row(sp.name, sp.debuff ? `${at(0)} · ${at(most)}` : `${at(0)}`, sp.debuff ? `no weakness · ${wk} (±${Math.round(sp.spread * 100)}%${sp.bypass >= 1 ? ', armour ignored' : ', before armour'})` : `±${Math.round(sp.spread * 100)}%, before armour`));
+    // All four schools, in use or not: the number is what a cast of it
+    // multiplies by now, Mana Aura and Fire Heart too while they last, as on
+    // the spell cards.
+    for (const c of ['arcane', 'fire', 'cold', 'storm']) {
+      const ax = R.auraX(H), heat = R.heatOf(H, c), S = B.schools[c], x = R.spellMult(H, c) * heat;
+      const extra = [K[c + 'Lv'] && `+${K[c + 'Lv']} to its spells`, R.gearThrift(H, c) && `${pct(R.gearThrift(H, c))} cheaper`, K[c + 'Drain'] && `kills give back ${pct(K[c + 'Drain'])} mana`, K[c + 'Pierce'] && `pierces ${pct(K[c + 'Pierce'])}`].filter(Boolean);
+      out.push(row(`${S.name} damage`, `x${per(x)}`, `${sum([['base', 1], ['Intelligence', at('int', 'spellX')], ['gear', K[c + 'X']]])}${ax > 1 ? ` · x${per(ax)} Mana Aura` : ''}${heat > 1 ? ` · x${per(heat)} Fire Heart` : ''}${might}${extra.length ? ` · ${extra.join(' · ')}` : ''}`, S.color));
     }
-    const shown = B.schools.order.filter((c) => !B.schools[c].martial && (schools.includes(c) || K[c + 'X'] || K[c + 'Lv'] || K[c + 'Thrift'] || K[c + 'Drain'] || K[c + 'Pierce']));
-    for (const c of shown) {
-      // What a cast of this school multiplies by now: Mana Aura and Fire
-      // Heart while they last, as on the spell cards.
-      const ax = R.auraX(s.hero), heat = R.heatOf(s.hero, c), x = R.spellMult(s.hero, c) * heat, S = B.schools[c];
-      const extra = [K[c + 'Lv'] && `+${K[c + 'Lv']} mastery points`, K[c + 'Thrift'] && `${Math.round(K[c + 'Thrift'] * 100)}% cheaper`, K[c + 'Drain'] && `kills give back ${Math.round(K[c + 'Drain'] * 100)}% mana`, K[c + 'Pierce'] && `pierce ${Math.round(K[c + 'Pierce'] * 100)}%`].filter(Boolean);
-      out.push(row(`<span style="color:${S.color}">${S.name} damage</span>`, `x${per(x)}`, `Intelligence x${per(D.spellX)}${K[c + 'X'] ? ` + gear +${Math.round(K[c + 'X'] * 100)}%` : ''}${R.boonOf(s.hero, 'might') ? `, Might x${per(1 + B.shrine.boons.might.x)}` : ''}${ax > 1 ? `, Mana Aura x${per(ax)}` : ''}${heat > 1 ? `, Fire Heart +${Math.round((heat - 1) * 100)}%` : ''}${extra.length ? ' · ' + extra.join(' · ') : ''}`));
+    const eye = R.boonOf(H, 'sight');
+    out.push(row('Light', per(B.sight.torch + (K.light || 0) + (bf.light ? bf.light.plus : 0) + (eye ? eye.light : 0)), `tiles: ${sum([['torch', B.sight.torch], ['gear', K.light], ['Ember Light', bf.light && bf.light.plus], ['the shrine', eye && eye.light]])}${K.light >= B.items.lightCap ? ' (the most from gear)' : ''}`));
+    // What has no number of its own above: what the hands do, a martial
+    // school's gear, and the price of heavy armour.
+    const also = Object.keys(GIFTS).filter((k) => K[k] && k !== 'weaponX' && k !== 'saveAll').map((k) => GIFTS[k](K[k]));
+    for (const c of B.schools.order.filter((x) => B.schools[x].martial)) {
+      if (K[c + 'Lv']) also.push(`+${K[c + 'Lv']} to ${B.schools[c].name} skills`);
+      if (K[c + 'Pierce']) also.push(`${B.schools[c].name} skills ignore ${pct(K[c + 'Pierce'])} more armour`);
     }
-    const asn = B.schools.order.find((c) => B.schools[c].martial && (schools.includes(c) || K[c + 'Lv'] || K[c + 'Pierce']));
-    if (asn && (K[asn + 'Lv'] || K[asn + 'Pierce'])) out.push(row(`<span style="color:${B.schools[asn].color}">${B.schools[asn].name}</span>`, '', [K[asn + 'Lv'] && `+${K[asn + 'Lv']} mastery points`, K[asn + 'Pierce'] && `ignores ${Math.round(K[asn + 'Pierce'] * 100)}% more armour`].filter(Boolean).join(' · ')));
-    if (K.spellCost) out.push(row('Spell cost', `+${K.spellCost} mana`, 'heavy armour, on every spell'));
-    if (K.light) out.push(row('Light', `+${K.light}`, `tiles beyond the torch's ${B.sight.torch}${K.light >= B.items.lightCap ? ' (the most from gear)' : ''}`));
+    if (K.spellCost) also.push(`heavy armour adds ${K.spellCost} mana to every spell`);
+    if (also.length) out.push(`<div class="tot"><span>Also</span><span class="muted" style="grid-column:2 / -1">${also.join(' · ')}</span></div>`);
     return out.join('');
+  }
+  // The sidebar (a player's request, 2026-12-25): what you are, wear and
+  // carry, without opening the sheet. One line a thing; the hover card has
+  // the rest. Changing gear takes no turn, so a click here is as safe as one
+  // on the Items page, and does the same. It lies on top of the log, not in a
+  // column of its own: beside the map it would have made the map smaller on
+  // every screen but an ultrawide.
+  function sideHtml() {
+    const H = me(), D = R.heroD(H), K = R.kit(H), ok = gearOk();
+    const stat = (l, v, tip, c) => `<div title="${tip}"><span${c ? ` style="color:${c}"` : ''}>${l}</span><b>${v}</b></div>`;
+    const left = B.stats.order.map((k) => stat(B.stats.names[k].slice(0, 3), D.stats[k] || 0, `${B.stats.names[k]}: ${stats[k]} placed${K[k] ? `, ${K[k]} from gear` : ''}`));
+    const right = [
+      stat('Weapon', D.melee, 'Damage of a weapon hit, before armour'),
+      ...schools.filter((c) => !B.schools[c].martial).map((c) => stat(B.schools[c].name, `x${per(+(R.spellMult(H, c) * R.heatOf(H, c)).toFixed(1))}`, `What your ${B.schools[c].name.toLowerCase()} spells' damage is multiplied by`, B.schools[c].color)),
+      stat('Armour', `${cutPct(K.armour)}%`, `Armour ${K.armour}: the share it takes off a hit on depth ${fightDepth()}${K.flat ? `, then ${K.flat} off` : ''}`),
+      stat('Dodge', K.noDodge ? 'none' : `${Math.round(R.dodgeOf(H) * 100)}%`, K.noDodge ? 'Plate is worn' : 'Your chance to dodge a hit'),
+      stat('Speed', `x${per(D.speed)}`, 'Actions a turn'),
+    ];
+    const line = (it, ref, act, v, tag) => `<button ${ok ? `data-do="${act}" data-v="${v}"` : 'aria-disabled="true"'} data-item="${ref}"><span class="sl">${tag}</span><span style="color:${it.rarity === 'normal' ? '#c8ccd8' : B.items.rarity[it.rarity].color}">${it.heir ? '★ ' : ''}${it.name}</span></button>`;
+    const tag = (it) => B.items.slotNames[it.slot === 'ring' ? 'ring1' : it.slot];
+    const worn = B.items.slots.map((sl) => H.gear[sl] ? line(H.gear[sl], `worn:${sl}`, 'unequip', sl, B.items.slotNames[sl]) : `<div class="none"><span class="sl">${B.items.slotNames[sl]}</span></div>`).join('');
+    const full = H.bag.length >= R.bagMax();
+    return `<div><h3 data-do="open" data-v="stats" title="Open the Stats page">Stats</h3><div class="nums"><div>${left.join('')}</div><div>${right.join('')}</div></div>
+      <h3 data-do="open" data-v="items" title="Open the Items page">Worn</h3><div class="list">${worn}</div></div>
+      <div class="bagcol"><h3 data-do="open" data-v="items" title="Click a piece to wear it${camp ? '' : ', right-click to drop it'}. This line opens the Items page.">Bag <span class="${full ? 't-warn' : ''}">${H.bag.length} of ${R.bagMax()}</span></h3><div class="list">${H.bag.map((it, i) => line(it, `bag:${i}`, 'equip', i, tag(it))).join('') || '<div class="none">Empty.</div>'}</div></div>`;
   }
   function itemCardHtml(it, compare) {
     const col = B.items.rarity[it.rarity].color, b = B.items.bases[it.base];
-    const lines = MOD.filter(([k]) => it.mods[k]).map(([k, f]) => `<div class="${WORSE[k] ? 't-bad' : SIGK.test(k) ? 't-r-epic' : ''}">${f(it.mods[k])}</div>`).join('');
+    const lines = MOD.filter(([k]) => it.mods[k]).map(([k, f]) => `<div class="${WORSE[k] ? 't-bad' : SIGK.test(k) ? 't-r-epic' : GIFTS[k] ? 't-good' : ''}">${f(it.mods[k])}</div>`).join('');
     let cmp = '';
     if (compare) {
       const old = s.hero.gear[slotFor(it)], om = (old && old.mods) || {};
@@ -1738,7 +1870,10 @@
   }
   function placeItemCard() {
     const el = $('itemCard'), w = el.offsetWidth, h = el.offsetHeight;
-    el.style.left = Math.min(mouse.x / zoom + 16, innerWidth / zoom - w - 8) + 'px';
+    // From the sidebar it opens over the map: by the pointer, at the window's
+    // edge, it lay on the very list being read.
+    const side = $('side').getBoundingClientRect(), from = mouse.x >= side.left;
+    el.style.left = (from ? side.left / zoom - w - 8 : Math.min(mouse.x / zoom + 16, innerWidth / zoom - w - 8)) + 'px';
     el.style.top = Math.max(8, Math.min(mouse.y / zoom + 16, innerHeight / zoom - h - 8)) + 'px';
   }
   // ---- the sheet's pages (the menu pass) ----
@@ -1800,14 +1935,15 @@
     for (const d of B.dungeons.order.filter((x) => x !== 'trial' && dungeonOpen(x) && DG(x).boss)) {
       const D = DG(d), bossT = B.monsters[D.boss.k], S = D.prize && B.schools[D.prize];
       for (const [dp, who] of Object.entries(D.captives || {})) if (who === 'smith') q.push({ done: rescued('smith'), name: 'Free the Blacksmith', what: `The ${D.name} hold him on depth ${dp}, forging their blades. Reach him.`,
-        reward: `Five more heirloom places, bought with experience (${B.items.heirloom.smith.join(', ')}), and his forge in town: reforge the affixes of a rare or an epic, and break epics into the ingots it takes.` });
+        reward: `Five more heirloom places, bought with experience (${B.items.heirloom.smith.join(', ')}), and his forge in town: reforge the affixes of a rare or an epic, make a weapon or off-hand into another kind, and break epics into the ingots it takes.` });
       else if (who === 'alchemist') q.push({ done: rescued('alchemist'), name: 'Free the alchemist', what: `Held in a den on depth ${dp} of the ${D.name}, with its guards asleep all round. There is a door on either side.`,
         reward: `Potions in town that raise your fire, cold or storm resistance by ${Math.round(B.shop.wardFire.resist * 100)}% for as long as you stay on a floor.` });
       else if (who === 'miner') q.push({ done: rescued('miner'), name: 'Find the lost miner', what: `The smith knew a crew who never came up from the ${D.name}. One of them left a light on depth ${dp}.`,
         reward: `Bigger packs for every hero of your line: ${B.items.bag + B.items.sack} places in the bag, not ${B.items.bag}.` });
-      const he = bossT.they || 'he', El = D.bossDrop && B.schools[D.bossDrop].name.toLowerCase();
-      q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.throws ? `${he[0].toUpperCase() + he.slice(1)} hurls fire as far as ${bossT.throws} tiles, so running won't help: use walls; ` : bossT.dives ? `${he[0].toUpperCase() + he.slice(1)} spends half the fight under the floor, where nothing reaches ${he === 'it' ? 'it' : 'them'}, and comes up under you: strike while you can, and get off cracked ground; ` : bossT.opens ? `His room has four cells in it, and he opens them on you one after another. Open them yourself first, or be quick; ` : bossT.leap ? `${he[0].toUpperCase() + he.slice(1)} leaps to you from ${bossT.leap.range} tiles away and strikes as he lands, so distance won't help for long; ` : bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${bossT.opens ? 'he notices late.' : `${he} does not wait alone.`}`,
+      const he = bossT.they || 'he', El = D.bossDrop && D.bossDrop !== 'any' && B.schools[D.bossDrop].name.toLowerCase();
+      q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.casts ? 'It fights with your own spells, in the order you would cast them: see what is coming, and don\'t be there; ' : bossT.throws ? `${he[0].toUpperCase() + he.slice(1)} hurls fire as far as ${bossT.throws} tiles, so running won't help: use walls; ` : bossT.dives ? `${he[0].toUpperCase() + he.slice(1)} spends half the fight under the floor, where nothing reaches ${he === 'it' ? 'it' : 'them'}, and comes up under you: strike while you can, and get off cracked ground; ` : bossT.opens ? `His room has four cells in it, and he opens them on you one after another. Open them yourself first, or be quick; ` : bossT.leap ? `${he[0].toUpperCase() + he.slice(1)} leaps to you from ${bossT.leap.range} tiles away and strikes as he lands, so distance won't help for long; ` : bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${bossT.opens ? 'he notices late.' : `${he} does not wait alone.`}`,
         reward: D.prize ? `${S ? S.book : 'A book'}: a taboo school, sold nowhere. The way out opens where he falls.` : D.frees === 'loremaster' ? 'The Loremaster, freed: books, and what your line was never told. The way out opens where he falls.'
+          : D.bossDrop === 'any' ? `Every time ${he} falls, a piece against one of the three elements: resistance on a rare, or Pierce on an epic. The way out opens where ${he} falls.`
           : D.bossDrop ? `Every time ${he} falls, a piece against the ${El}: ${El} resistance on a rare, or ${El} Pierce on an epic. The way out opens where ${he} falls.` : d === 'mines' ? `${B.items.heirloom.mines.length} more heirloom places, bought with experience (${B.items.heirloom.mines.join(', ')}). ${D.bossIngots} ingots every time ${he} falls. The way out opens where ${he} falls.` : d === 'eastWing' ? `The key to the alchemist's cabinet: a potion for all three elements at once, sold in town once they are free. The way out opens where ${he} falls.` : `The way out opens where ${he} falls.` });
     }
     if (pack) {
@@ -1827,11 +1963,12 @@
       const ents = entries(d).map((dp) => camp
         ? `<button data-do="enter" data-v="${d}:${dp}" class="${entry.d === d && entry.depth === dp ? 'on' : ''}">Enter at depth ${dp}${dp === D.top ? '' : ' (waystone)'}</button>`
         : `<span class="muted small">depth ${dp}</span>`).join(' ');
+      const dev = camp && devEntry(d), boss = dev ? `<button data-do="enter" data-v="${d}:${dev}" class="${entry.d === d && entry.depth === dev ? 'on' : ''}" style="border-style:dashed" title="Developer only: not in the published game. A win or a death here counts.">Boss floor, depth ${dev} (dev)</button>` : '';
       const ways = D.waypoints.length ? D.waypoints.map((w) => (waypoints[d] || []).includes(w) ? `<span class="t-good">${w} ✓</span>` : `${w}`).join(', ') : 'none';
       return `<div class="card quest${done ? ' done' : ''}"><b>${done ? '✓ ' : ''}${D.name}</b> <span class="muted small">depths ${D.top}–${D.bottom} · ${D.theme}${here ? ' · you are here' : ''}</span>
         <div class="small">${D.blurb}</div>${done ? `<div class="small t-good">${D.done}</div>` : ''}
         <div class="small muted" style="margin-top:3px">Waystones on depth: ${ways}${D.merchant.length ? ` · merchant on depth ${D.merchant.join(', ')}` : ''}</div>
-        <div class="tools">${camp ? '' : '<span class="muted small">Entries, from town:</span> '}${ents}</div></div>`;
+        <div class="tools">${camp ? '' : '<span class="muted small">Entries, from town:</span> '}${ents} ${boss}</div></div>`;
     }).join('');
     return `<div class="muted small" style="margin-bottom:8px">Depth makes every dungeon harder, and each new dungeon is harder than the last at the same depth. A waystone you touch stays an entry for your whole line.</div>${cards}${aheadList()}`;
   }
@@ -1907,11 +2044,15 @@
       wis: (v) => `+${v * B.stats.per.wis.mp} mana`,
       dex: (v) => `${Math.round(Math.min(B.stats.dodgeCap, R.curve('dodge', v * B.stats.per.dex.dodge)) * 100)}% dodge`,
     };
-    const pre = (k, d) => { const v = stats[k] + d; return v < 0 || v > B.stats.max ? '' : does[k](v); };
+    // What an attribute does counts gear's points with the placed ones, and
+    // the row says how many are gear's (Tom, 2026-12-25: "Int 8 (+80
+    // gear)"). Counting the placed alone, a hero with 88 read "x1.64".
+    const worn = R.kit(me()), lent = (k) => worn[k] || 0;
+    const pre = (k, d) => { const v = stats[k] + d; return v < 0 || v > B.stats.max ? '' : does[k](v + lent(k)); };
     const sb = (k, d, ok, label) => `<button data-do="stat" data-v="${k}" data-d="${d}" data-pre="${pre(k, d)}" ${ok ? '' : 'aria-disabled="true"'} class="pm${ok ? '' : ' off'}">${label}</button>`;
     const attrs = B.stats.order.map((k) => `<div class="row"><span class="lbl">${B.stats.names[k]}</span>
-      <span>${sb(k, -1, open && stats[k] > 0, '−')}<b class="num">${stats[k]}</b>${sb(k, 1, left > 0 && stats[k] < B.stats.max, '+')}</span>
-      <span class="muted" style="text-align:right" data-pv>${does[k](stats[k])}</span></div>`).join('');
+      <span>${sb(k, -1, open && stats[k] > 0, '−')}<b class="num">${stats[k]}</b>${sb(k, 1, left > 0 && stats[k] < B.stats.max, '+')}<span class="lent">${lent(k) ? `(+${lent(k)} gear)` : ''}</span></span>
+      <span class="muted" style="text-align:right" data-pv>${does[k](stats[k] + lent(k))}</span></div>`).join('');
     const SC = B.schools, owned = SC.order.filter((c) => R.schoolSpells(c).some((k) => known.includes(k)));
     const schoolRows = SC.order.map((c) => {
       const S = SC[c], inUse = schools.includes(c), has = owned.includes(c), all = R.schoolSpells(c), nK = all.filter((k) => known.includes(k)).length;
@@ -1966,8 +2107,8 @@
          ${rescued('loremaster') ? `<h3 style="margin-top:14px;color:#c8a8ff">The Loremaster's teaching <span class="muted small">· the line's, for banked experience</span></h3>
          ${B.lineUps.order.map((k) => { const U = B.lineUps[k], lv = R.upLv(k), p = R.upPrice(k);
            return `<div class="row attrs"><span><b>${U.name}</b> ${lv} of ${B.lineUps.prices.length} <span class="muted small">· ${upSays(k)}</span></span>${p === null ? '<span class="muted small">learned</span>' : `<button data-do="buyUp" data-v="${k}" ${bank.xp >= p ? '' : 'disabled'}>${p} experience</button>`}</div>`; }).join('')}` : ''}
-         <h3 style="margin-top:14px">Defence</h3><div class="small">${armourText(R.kit(s.hero))}</div>
-         <h3 style="margin-top:14px">Totals <span class="muted small">· attributes and gear together</span></h3><div class="attrs totals">${totalsHtml()}</div>`;
+         <h3 style="margin-top:14px">Defence</h3><div class="small">${armourText(R.kit(me()))}</div>
+         <h3 style="margin-top:14px">Totals <span class="muted small">· attributes and gear together</span></h3><div class="totals">${totalsHtml()}</div>`;
     return `<div class="sheethead"><div>${head}${line.length ? `<div class="muted small">The line: ${lastFew}${line.length > 3 ? ` and ${line.length - 3} more` : ''}</div>` : ''}</div><div class="outs">${purse}${ret}${out}</div></div>
       <div class="sheetbody"><nav class="menu">${menu}${saveBox}</nav><div class="page">${body}</div></div>`;
   }
@@ -2010,11 +2151,21 @@
         + it.affixes.filter((x) => gone(x.a)).map((x) => `<div style="color:#ffb060">${lost(x.a)}</div>`).join('')
         + '</div>';
     }).join('');
+    // Reshape rows: each other kind its slot has, by what it would do on
+    // this piece (its depth decides). Armour is the tower shield's gift and
+    // the buckler's own, so the line is every number the base itself has.
+    const rs = B.items.forge.reshape, does = (it, base) => { const m = R.itemMods({ ...it, base, affixes: [], sig: null, glow: 0 }); return MOD.filter(([k]) => m[k] && k !== 'melee').map(([k, f]) => f(m[k])).join(', '); };
+    const shapeRows = all.filter(([, it]) => R.shapesOf(it).length).map(([ref, it, where]) =>
+      `<div class="row"><span data-item="${ref}" class="shopitem" style="color:${col(it)}">${it.heir ? '★ ' : ''}${it.name}</span><span class="muted small">${B.items.bases[it.base].name.toLowerCase()} · ${where} · depth ${it.depth}</span></div>
+       <div class="small" style="margin:2px 0 6px 12px">${it.reforge ? '<span class="muted">Settle its reforge first.</span>' : R.shapesOf(it).map((k) => `<button data-do="reshape" data-v="${ref}|${k}" ${ingots >= rs ? '' : 'disabled'}><b>${B.items.bases[k].name}</b>: ${does(it, k)}</button>`).join(' ')}</div>`).join('');
     return `<h3 style="color:#ffb060">The smith's forge</h3>
       <div class="muted">"Bring me something close to right and I'll make it right." Ingots <b>${ingots}</b> (the smith keeps them for your line).</div>
       <h3 style="color:#ffb060;margin-top:10px">Reforge · ${ing(B.items.forge.reforge)} a try</h3>
       <div class="muted small">Rares and epics. Click an affix to try it: you are offered it rerolled and ${B.items.forge.offers} others the piece lacks; take one or keep what was there. Any affix, as often as you have the ingots. It rolls at the depth the piece was found. Never an epic's signature.</div>
       ${forgeRows || '<div class="muted">No rare or epic worn, carried or in the chest.</div>'}
+      <h3 style="color:#ffb060;margin-top:10px">Reshape · ${ing(rs)}</h3>
+      <div class="muted small">Rare and epic weapons and off-hands. The smith makes one into another kind, and everything else on it stays: its affixes, an epic's signature, the depth it was found.</div>
+      ${shapeRows || '<div class="muted">No rare or epic weapon or off-hand worn, carried or in the chest.</div>'}
       <h3 style="color:#ffb060;margin-top:10px">Salvage · an epic, ${ing(S.epic)}</h3>
       ${salv || '<div class="muted">No epic in your bag (heirlooms are never salvaged: take the ★ off first).</div>'}`;
   }

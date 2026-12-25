@@ -14,9 +14,24 @@
   #left { display: flex; flex-direction: column; gap: 8px; margin-left: auto; }
   #stage { position: relative; }
   canvas { display: block; background: #000; cursor: crosshair; border: 1px solid #2a2d38; }
-  /* Takes the width the map leaves, up to a readable line. vh is the
-     window's, and zoomed with the rest, so it is divided back. */
-  #log { flex: 1 1 360px; max-width: 620px; margin-right: auto; background: #1a1d25; border: 1px solid #2a2d38; border-radius: 6px; padding: 10px; overflow-y: auto; height: calc(100vh / var(--zoom, 1) - 50px); max-height: 760px; box-sizing: border-box; }
+  /* The sidebar and the log. They take the width the map leaves, the log
+     up to a readable line. vh is the window's, and zoomed with the rest, so
+     it is divided back. */
+  #right { flex: 1 1 360px; min-width: 0; max-width: 620px; margin-right: auto; display: flex; flex-direction: column; gap: 8px; height: calc(100vh / var(--zoom, 1) - 50px); max-height: 760px; }
+  #side, #log { background: #1a1d25; border: 1px solid #2a2d38; border-radius: 6px; box-sizing: border-box; }
+  #log { flex: 1 1 0; min-height: 0; padding: 10px; overflow-y: auto; }
+  /* The sidebar: what you are and wear, and beside it the bag. Its height
+     never changes: the bag scrolls inside the height of the other column,
+     or the log under it would jump at every pick-up. */
+  #side { flex: none; padding: 8px 10px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 14px; font-size: 12px; line-height: 18px; }
+  #side h3 { margin: 0 0 2px; font-size: 11px; cursor: pointer; } #side h3:hover { color: #d8dae0; }
+  #side .nums { display: grid; grid-template-columns: 1fr 1.35fr; gap: 0 14px; margin-bottom: 8px; }
+  #side .nums div div { display: flex; justify-content: space-between; } #side .nums span { color: #8a90a2; }
+  #side .bagcol { height: 0; min-height: 100%; display: flex; flex-direction: column; } #side .bagcol .list { overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: #3c4458 transparent; }
+  #side .list button, #side .none { display: flex; width: 100%; height: 18px; padding: 0 2px; border: 0; background: none; text-align: left; font-size: 12px; line-height: 18px; box-sizing: border-box; color: #565c6e; }
+  #side .list button[aria-disabled] { cursor: default; }
+  #side .list span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #side .list .sl { flex: 0 0 50px; font-size: 10px; color: #7c8294; }
   #log div { margin: 1px 0; }
   .muted { color: #7c8294; } .small { font-size: 12px; }
   .t-good { color: #8fd18f; } .t-bad { color: #e88a7a; } .t-warn { color: #e8c46a; } .t-tip { color: #7cc8e0; } .t-hit { color: #b6c4ff; }
@@ -110,7 +125,11 @@
   #sheet .menu .k { display: inline-block; width: 16px; font-size: 11px; color: #7c8294; }
   #sheet .purse { display: flex; gap: 16px; font-size: 15px; font-weight: 600; white-space: nowrap; }
   #sheet .page { flex: 1; min-width: 0; }
-  #sheet .attrs { max-width: 560px; }
+  #sheet .attrs { max-width: 620px; }
+  /* Gear's share of an attribute: a fixed width, so the lines line up. */
+  #sheet .lent { display: inline-block; width: 86px; margin-left: 8px; color: #8fd18f; }
+  /* Totals: the whole page's width; what it is, the number, the sum. */
+  #sheet .tot { display: grid; grid-template-columns: 116px 64px minmax(0, 1fr); gap: 0 10px; padding: 3px 0; border-bottom: 1px solid #22252f; }
   /* Two columns of a fixed half each. A bare 1fr is minmax(auto, 1fr):
      it never shrinks below its widest content, so a +/- preview wider
      than its card ("4 tiles -> 5 tiles (lv 1/3)") widened the column,
@@ -189,12 +208,12 @@
       <div id="bar1" class="barrow"></div>
     </div>
   </div>
-  <div id="log"></div>
+  <div id="right"><div id="side"></div><div id="log"></div></div>
 </div>
 <div id="itemCard" style="display:none"></div>
-<script src="balance.js?v=9c9563a168"></script>
-<script src="rules.js?v=1e28a0c75c"></script>
-<script src="guide.js?v=eca313f820"></script>
-<script src="game.js?v=e61758185a"></script>
+<script src="balance.js?v=7f662e1211"></script>
+<script src="rules.js?v=867f098f54"></script>
+<script src="guide.js?v=5ebfc79d29"></script>
+<script src="game.js?v=5cb99b13ac"></script>
 </body>
 </html>
