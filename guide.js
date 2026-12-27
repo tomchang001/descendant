@@ -218,7 +218,8 @@
         `<b>Lodes.</b> On most floors one room holds ore in ${B.lode.pays.length} layers. Dig one out and the rock rings: ${B.lode.warn} turns later a wave comes up the old shafts in the walls. Each layer brings a bigger one. <b>Stop whenever you like</b>, and keep what you have dug.`,
         'You hear what is in each shaft before it comes. <b>One charge of powder a wave</b>: walk into a shaft to bring it down, and what was in it arrives late.',
         '<b>Poison</b> stops your health coming back until it runs out. A healing potion ends it. Step off spores: they poison too.',
-        'Nothing in it is fire, cold or storm. <b>Wear armour.</b>'),
+        'Nothing in it is fire, cold or storm. <b>Wear armour.</b>',
+        `Clearing it opens ${H.lower.length} more heirloom places and makes your bag ${I.deepSack} places bigger.`),
       first: 'Before you dig, look where the three shafts are, and choose where you will stand.',
       more: () => `<h3>The waves</h3>${table([...B.lode.pays.map((n, i) => [`Layer ${i + 1}`, `${n} ingot${n > 1 ? 's' : ''}, then a wave of about ${B.lode.waves[i]}`])])}${ul(
         'A wave pays no experience, no gold and no items. The ore is the pay.',
@@ -274,6 +275,19 @@
         'All three hurt here, so resistance to all elements is worth more than a lot of one.')}`,
     },
     {
+      k: 'deep', title: 'The deep books', open: (q) => q.deep, card: 'The Loremaster finishes the deep books',
+      lead: () => ul(
+        `<b>A third book for Arcane, Fire, Cold and Storm</b>, three spells each: at the bottom of the Merchant page, ${num(S.tier3Price)} gold. You do not need the second book first, and the second is still worth having: the third does new things more than bigger ones.`,
+        `<b>Fire</b> strikes where nobody has seen you, and gets up again once a dive. <b>Arcane</b> decides where the monsters stand. <b>Cold</b> turns one hit of any size aside, and at last kills what it holds. <b>Storm</b> takes a share of a monster's full health, however much that is.`,
+        `Read a spell's card before you use it: several have a rule of their own.`),
+      first: `Buy for the school whose spells you have already mastered. A new spell learns from its own hits, but ${B.spells.quicken.name}, ${B.spells.blink2.name}, ${B.spells.ice3.name}, ${B.spells.glacier.name} and ${B.spells.door.name} learn from the rest of their school.`,
+      more: () => `<h3>Together</h3>${ul(
+        `<b>${B.spells.well.name}, then ${B.spells.mortar.name}.</b> The well packs them into one shell's reach.`,
+        `<b>${B.spells.glacier.name}, then ${B.spells.iceBurst.name}.</b> Twice the damage beside a glacier's ice, from as far off as you can see it.`,
+        `<b>${B.spells.firewall.name}, then ${B.spells.explosion.name}.</b> What you throw across the fire burns on the way.`,
+        `<b>${B.spells.meteor.name} on a sleeping crowd.</b> It lands two turns after you cast it. Be somewhere else.`)}`,
+    },
+    {
       k: 'alchemist', title: 'The alchemist', open: (q) => q.alchemist, card: 'The alchemist is free',
       lead: () => ul(
         `They sell <b>potions of resistance</b> on the Merchant page, ${num(W.wardFire.price)} gold each: fire, cold or storm, +${pct(W.wardFire.resist)} on top of your gear.`,
@@ -313,6 +327,7 @@
       'the end of a combo is about four times its bolt, and your dodge chance does nothing against it: be somewhere else',
       `if the end of a combo misses you, it is spent: ${t.casts.spent} turns of nothing, taking x${t.casts.open} damage`,
       `hide from it for ${t.casts.hide} turns and it blinks to you`,
+      `at ${pct(t.casts.last.at)} of its health it stops, nothing hurts it, and it draws in one last great spell of the element it wears for ${t.casts.last.warn} turns. Fire: a meteor on the marked ground. Cold: a blizzard there, which stays. Storm: a ball of lightning that follows you until it meets stone or ice. Miss you with it and it is spent, as after a combo`,
     ] : []),
     t.spores ? `leaves a tile of spores where it dies, for ${B.spore.turns} turns: they hurt and poison whoever stands in them` : null,
     t.poisons ? `its ${t.boss ? 'blow' : 'bite'} poisons you: ${pct(B.poison.share)} of it again each turn, ${B.poison.add} turns a ${t.boss ? 'blow' : 'bite'}, ${B.poison.max} at most, and no health comes back meanwhile` : null,

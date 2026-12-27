@@ -4,7 +4,7 @@
   const BAL = {
     // The version players quote in a report: the CHANGELOG's heading for it.
     // Shown on the sheet's menu and written into exported saves.
-    version: '1.11',
+    version: '1.12',
 
     // A dungeon level: rooms joined by corridors, on a grid this size. It is
     // also the size of the view: a dungeon with a bigger `level` of its own
@@ -872,6 +872,11 @@
       // The miner freed on the Mines' depth 40 sews the line bigger packs:
       // this many places more, for every hero after (rules.js bagMax).
       sack: 10,
+      // Five more with the Lower Mines cleared (Tom, 2026-12-27: a whole set
+      // for a second school is still pricey to reforge, so there is room to
+      // carry one: "increase heirloom count and inventory 5 each dungeon").
+      // The Deep Mines are to give the same again.
+      deepSack: 5,
       // What death keeps (test 13, Tom 2026-12-14). The fallen's pack: the
       // one best item of `min` rarity or better that is not an heirloom
       // (rarity, then depth found, then worth), and `gold` of the gold; no
@@ -897,8 +902,9 @@
       // mines: five more, once the Upper Mines are cleared (Tom, 2026-12-22:
       // "we may wear 9 pieces, but having off-spec items is desirable").
       // Together about one clear of the Mines' experience (~74,000), as the
-      // smith's five are of the Warrens'.
-      heirloom: { prices: [150, 300, 600, 600], smith: [1500, 3000, 6000, 6000, 6000], mines: [7500, 12500, 18000, 18000, 18000] },
+      // smith's five are of the Warrens'. lower: the same again for the Lower
+      // Mines (~200,000), with the bag's deepSack: twenty places, two sets.
+      heirloom: { prices: [150, 300, 600, 600], smith: [1500, 3000, 6000, 6000, 6000], mines: [7500, 12500, 18000, 18000, 18000], lower: [20000, 34000, 48000, 48000, 48000] },
       // The smith's forge (Tom, 2026-12-16: "I like the forge concept,
       // especially reforging or raising item's levels"). Placeholders, to be
       // felt in play.
@@ -1248,6 +1254,29 @@
       aura: { name: 'Mana Aura 1', school: 'arcane', kind: 'self', color: '#9ab4ff', cost: 0, x: 0.05, reserve: 0.12, duration: 150,
         grow: { x: 0.025, reserve: -0.02, duration: 50 } },
 
+      // ARCANE III (2026-12-27; what tier 3 is for: Fire III).
+      // Gravity Well: after the monsters move, each turn, everything in a
+      // clear line of its centre is dragged `pull` tiles in (a heavy one
+      // `heavy`, a boss or a rooted thing none) and crippled. It does no
+      // damage: it holds a crowd where Mortar and Explosion want it.
+      well: { name: 'Gravity Well', school: 'arcane', kind: 'attack', color: '#b890ff', travel: 'ground', radius: 4, turns: 3, pull: 2, heavy: 1, cripple: 2, cost: 18, range: 7,
+        grow: { cost: 2, turns: 1, range: 1 } },
+      // Disintegrate: one cast draws it in (the mana is paid then), the next
+      // lets it go, aimed then: everything on the line to its full range,
+      // through armour and through rock, which it leaves open behind it.
+      // Drawn, it keeps `hold` moves, so it can open a fight but cannot be
+      // carried about all day. At 45 it lost to Mortar's 660 a turn: it is
+      // two turns, so it must be worth two.
+      disint: { name: 'Disintegrate', school: 'arcane', kind: 'attack', color: '#d0b0ff', travel: 'beam', power: 60, spread: 6, bypass: 1, hold: 10, cost: 26, range: 9,
+        grow: { power: 5, cost: 1, range: 1 } },
+      // Force Door (Tom's idea, over a shield of mana: a mage's health is
+      // many times its mana): seals a gap up to `wide` across, wall to wall.
+      // Your spells go out through it and you walk through it; no monster
+      // does, and nothing they throw. Wider than that it is refused, not
+      // left with a hole in it.
+      door: { name: 'Force Door', school: 'arcane', kind: 'attack', utility: true, color: '#98a8ff', travel: 'gate', wide: 3, turns: 5, cost: 18, range: 4,
+        grow: { turns: 1, cost: 2 } },
+
       // FIRE, costly and powerful, and it burns. burn: the hit again as
       // damage over `burnTurns` of the monster's turns, `burn` of it in all;
       // burns stack, so a second fireball adds a second burn.
@@ -1328,6 +1357,33 @@
       // lever, not Ignite.
       fireHeart: { name: 'Fire Heart 1', school: 'fire', kind: 'self', color: '#ff5a2a', cost: 6, save: 0.15, hot: 0.08, duration: 100,
         grow: { save: 0.05, hot: 0.04, duration: 50 } },
+
+      // FIRE III (Tom, 2026-12-27: "Since Tier 3 is end-game, I'm going to
+      // go a little nuts with this"). The tier-3 books are the Loremaster's,
+      // once the Maelstrom is beaten: he writes them from what your line saw
+      // it do. Tier 3 is the last tier, and is meant to matter without
+      // retiring tier 2 (Tom is fine with a school casting both): each spell
+      // does something tier 2 cannot, and all four elemental books were
+      // fought out before they were built (ROADMAP, "Tier 3"). The final
+      // dungeons' monsters get their health with these in mind.
+      //
+      // Meteor (Tom: slow, a large radius, over walls, and nothing hears it
+      // coming): on any floor you have seen in range, walls or not, landing
+      // `delay` turns after the cast (its own turn not counted). It burns
+      // half the hit again: the first draft had no burn, for fear of
+      // Ignite, and simulated it ends a lone heavy a third sooner (20 casts
+      // to 29) and wins no more fights, so it stayed.
+      meteor: { name: 'Meteor', school: 'fire', kind: 'attack', color: '#ff7038', travel: 'sky', power: 30, spread: 4, burn: 0.5, burnTurns: 3, delay: 2, radius: 3, cost: 28, range: 9,
+        grow: { power: 5, cost: 2, range: 1 } },
+      // Firewall: `long` tiles across the way you aim, filling lengthwise
+      // where a hall is too narrow for it. Each monster is burned once a
+      // turn, for standing in it or for walking through. Never you.
+      firewall: { name: 'Firewall', school: 'fire', kind: 'attack', color: '#ff9850', travel: 'wall', power: 6, spread: 1, burn: 0.5, burnTurns: 3, long: 5, turns: 6, cost: 18, range: 6,
+        grow: { power: 1, long: 1, cost: 2 } },
+      // Phoenix Heart: nothing to cast. Once a dive a killing blow leaves
+      // you `back` of your health. Nothing to master either: a second life
+      // that grew would be the only thing worth points.
+      phoenix: { name: 'Phoenix Heart', school: 'fire', kind: 'passive', color: '#ffc080', cost: 0, back: 0.3, grow: {} },
 
       // COLD, weak on purpose (Tom): the chill and the hold are paid for out
       // of its damage. Short, cheap and soft; what it buys is time, and with
@@ -1426,6 +1482,25 @@
       ice2: { name: 'Ice Armor 2', school: 'cold', kind: 'self', color: '#8fd8ff', cost: 8, armour: 30, radius: 1, chill: 1, duration: 100,
         grow: { armour: 10, radius: 1, duration: 50, cost: 1 }, caps: { radius: 1, cost: 2 } },
 
+      // COLD III (2026-12-27; what tier 3 is for: Fire III). Cold is meant
+      // to be the weakest at killing and the hardest to kill (Tom), but it
+      // must still kill: "a ton of defense, but can't kill fast enough".
+      // Blizzard: a storm on a spot. Everything in it is hit and chilled
+      // each turn it lasts, the first at the cast; walls are no shelter.
+      blizzard: { name: 'Blizzard', school: 'cold', kind: 'attack', color: '#d0f0ff', travel: 'ground', power: 6, spread: 1, chill: 2, radius: 3, turns: 5, cost: 24, range: 7,
+        grow: { power: 1, turns: 1, cost: 2 } },
+      // Glacier: Frozen Field thrown (Tom), its blocks round the spot aimed
+      // at, so what stands there is boxed in. Ice Burst does `burst` times
+      // as much beside one of these: this is where Cold's killing comes
+      // from.
+      glacier: { name: 'Glacier', school: 'cold', kind: 'attack', utility: true, color: '#a8dcf8', travel: 'ground', radius: 2, melt: 5, blows: 3, chill: 2, burst: 2, cost: 14, range: 6,
+        grow: { cost: 1, melt: 1, range: 1 } },
+      // Ice Armor 3 (Tom: 1 and 2 in one, and those refused under it: "A
+      // stronger spell is in effect"). The hit that breaks the shell is
+      // swallowed whole, however big.
+      ice3: { name: 'Ice Armor 3', school: 'cold', kind: 'self', color: '#e8fbff', cost: 14, flat: 6, absorb: 0.12, armour: 60, radius: 2, chill: 1, duration: 200,
+        grow: { absorb: 0.02, armour: 10, cost: 2 } },
+
       // STORM (test 11, Tom 2026-12-14): moderate power, great range,
       // focused jumps. A jump loses no damage ("losing power per jump made
       // it less fun"). Every storm hit has `storm.shock` chance to shock:
@@ -1517,6 +1592,24 @@
       // lone boss is the right shape.
       cloud: { name: 'Thundercloud', school: 'storm', kind: 'attack', color: '#9ab0ff', travel: 'cloud', power: 9, spread: 4, cost: 12, range: 7, turns: 4, radius: 2, strikes: 3,
         grow: { power: 4 / 3, turns: 1, cost: 1 } },
+
+      // STORM III (2026-12-27; what tier 3 is for: Fire III).
+      // Ball Lightning (Tom: a share of a monster's full health, faster as
+      // it is mastered, several hits): it rolls away from you, `speed` tiles
+      // a turn, and turns back at a wall. On every tile it zaps what is
+      // beside it for `pct` of its full health, a quarter of that on a boss.
+      // So neither depth nor gear makes it better or worse: it is for the
+      // big ones. One at a time.
+      ball: { name: 'Ball Lightning', school: 'storm', kind: 'attack', color: '#f8f8a0', travel: 'roll', pct: 0.07, bossX: 0.25, speed: 2, radius: 1, turns: 8, cost: 24,
+        grow: { pct: 0.01, speed: 1, cost: 2 } },
+      // Quicken: `x` actions a turn, at `thrift` of their mana. Without the
+      // cheaper casts it only spent the same pool in half the time.
+      quicken: { name: 'Quicken', school: 'storm', kind: 'self', color: '#fff0c0', cost: 24, turns: 3, x: 2, thrift: 0.5,
+        grow: { cost: 3 } },
+      // Blink 2 (Tom: through walls): any floor you have seen in range, and
+      // what stands beside where you land loses its next action.
+      blink2: { name: 'Blink 2', school: 'storm', kind: 'move', phases: true, color: '#d8ccff', travel: 'tile', cost: 8, range: 8,
+        grow: { range: 1, cost: 1 } },
 
       // ASSASSINATION (tier 1, Tom 2026-12-15; SCHOOLS.md): the first
       // martial school. Its skills are paid in mana like spells, less of it,
@@ -1700,6 +1793,13 @@
       // real price). While set, the shop charges it instead and says so;
       // null is tier2Price. Never set in a build anyone else plays.
       tier2Test: null,
+      // A tier-3 book, from the Loremaster once the Maelstrom is beaten.
+      // Twice a tier-2 book: the kills on seven of the Throne's floors
+      // (about 6,000 a floor), five or six of the Lower Mines'. By tier 2's
+      // measure (1.3 runs) it would be 125,000; at the end of the game a
+      // line wants two of these to try at once, not one to save up for.
+      // Shadow's is not written: it belongs to the West Wing.
+      tier3Price: 40000,
       // An epic's Pierce for a school ignores a share of whatever its hits
       // meet (items.signatures.pierce; rules.js resist, 2026-12-19), so the
       // schools no longer say what they pierce.
@@ -1707,13 +1807,17 @@
       // at tier2Price. Arcane first, one school end to end and played before
       // the others are drafted (2026-12-17).
       arcane: { name: 'Arcane', color: '#a8b8ff', book: 'Arcane I', price: 40, spells: ['bolt', 'lance', 'sense'],
-        tier2: { book: 'Arcane II', spells: ['mortar', 'explosion', 'aura'] } },
+        tier2: { book: 'Arcane II', spells: ['mortar', 'explosion', 'aura'] },
+        tier3: { book: 'Arcane III', spells: ['well', 'disint', 'door'] } },
       fire: { name: 'Fire', color: '#ff9a4a', book: 'Fire I', price: 50, spells: ['fireball', 'flame', 'ember'],
-        tier2: { book: 'Fire II', spells: ['flameFan', 'ignite', 'fireHeart'] } },
+        tier2: { book: 'Fire II', spells: ['flameFan', 'ignite', 'fireHeart'] },
+        tier3: { book: 'Fire III', spells: ['meteor', 'firewall', 'phoenix'] } },
       cold: { name: 'Cold', color: '#9fe6f0', book: 'Cold I', price: 50, spells: ['frost', 'field', 'ice'],
-        tier2: { book: 'Cold II', spells: ['volley', 'iceBurst', 'ice2'] } },
+        tier2: { book: 'Cold II', spells: ['volley', 'iceBurst', 'ice2'] },
+        tier3: { book: 'Cold III', spells: ['blizzard', 'glacier', 'ice3'] } },
       storm: { name: 'Storm', color: '#f0e070', book: 'Storm I', price: 50, spells: ['static', 'chain', 'blink'],
-        tier2: { book: 'Storm II', spells: ['lightning', 'tailwind', 'cloud'] } },
+        tier2: { book: 'Storm II', spells: ['lightning', 'tailwind', 'cloud'] },
+        tier3: { book: 'Storm III', spells: ['ball', 'quicken', 'blink2'] } },
       // Martial (2026-12-15): no price, sold nowhere; `from` says where the
       // book is found. A school like the others: it takes a school slot.
       // Shadow: the school was Assassination until 2026-12-19 (Tom: "It's
@@ -2238,7 +2342,20 @@
       // off. While it is awake you are in a fight wherever you are, or two
       // turns behind a pillar would be a rest (hero.mpRest).
       maelstrom: { name: 'Maelstrom', ch: 'Ψ', color: '#d8c8ff', hp: 997, dmg: 17.5, speed: 1, detect: 6, ai: 'caster', range: 10, xp: 420, gold: 240, family: 'elemental', living: false, heavy: true, boss: true, they: 'it', armour: 0.2, glows: true, slowX: 0.75,
-        casts: { every: 6, set: 0.3, pay: { fire: 3.2, cold: 4, storm: 4 }, spent: 2, open: 1.5, hide: 3, to: [3, 5], warn: 2, blows: 2, kindle: { moves: 5, x: 0.5 }, cloud: { radius: 2, turns: 4 } } },
+        casts: { every: 6, set: 0.3, pay: { fire: 3.2, cold: 4, storm: 4 }, spent: 2, open: 1.5, hide: 3, to: [3, 5], warn: 2, blows: 2, kindle: { moves: 5, x: 0.5 }, cloud: { radius: 2, turns: 4 },
+          // The last spell (Tom, 2026-12-27: "I like the floor of 15% health
+          // and then the cast before the boss is vulnerable again"). At `at`
+          // of its health it stops, nothing hurts it, and it draws in the
+          // great spell of the element it wears for `warn` turns: always
+          // once, whatever hit it. Each has an answer the fight has already
+          // taught: fire marks the ground you stand on, cold the same and
+          // then stays there, storm's follows you until something solid is
+          // between you. `radius` and `warn` agree: from the middle of the
+          // mark to its edge is three steps. Out of the way of it, the
+          // Maelstrom is spent as after a combo; caught, it only fights on.
+          // The Loremaster's tier-3 books are these three and what goes
+          // with them.
+          last: { at: 0.15, warn: 3, radius: 2, meteor: 4.5, blizzard: { x: 1.1, turns: 4, chill: 2 }, ball: { x: 4.5, speed: 2, turns: 10 } } } },
       magister: { name: 'Hollow Magister', ch: 'Ω', color: '#c890ff', hp: 560, dmg: 28, speed: 0.75, detect: 6, ai: 'melee', xp: 80, gold: 60, family: 'undead', living: false, heavy: true, boss: true, armour: 0.3 },
     },
   };

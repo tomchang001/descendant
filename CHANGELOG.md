@@ -1,5 +1,33 @@
 # Descendant: what changed
 
+## 1.12 (27 December)
+
+**The deep books**
+- **Beat the Maelstrom and the Loremaster sells a third book for Arcane, Fire,
+  Cold and Storm**, 40,000 gold each, three spells a book. If you have beaten
+  it already, they are on the shelf now.
+- **Fire.** Meteor falls two turns after you cast it, on any floor you have
+  seen, and sleepers never hear it. Firewall burns whatever stands in it or
+  crosses it. Phoenix Heart gets you up again, once a dive.
+- **Arcane.** Gravity Well drags a crowd together and cripples it.
+  Disintegrate takes two casts, and goes through everything, walls too. Force
+  Door closes a gap that you can walk through and they cannot.
+- **Cold.** Blizzard falls on a spot and stays. Glacier is a Frozen Field at a
+  distance, and Ice Burst does double beside it. Ice Armor 3 is the first two
+  in one, and takes all of the hit that breaks it.
+- **Storm.** Ball Lightning rolls from wall to wall and takes a share of each
+  monster's full health. Quicken gives you two actions a turn at half the mana.
+  Blink 2 goes through walls.
+
+**The Maelstrom**
+- **It has one more spell in it.** At 15% health it stops, and nothing hurts
+  it until that spell is over. You get three turns.
+
+**Room for a second set**
+- **Clearing the Lower Mines opens five more heirloom places** (twenty in
+  all), bought with experience, **and makes every hero's bag five places
+  bigger.** Already cleared it? You have both now.
+
 ## 1.11 (27 December)
 
 **A new dungeon: the Lower Mines**

@@ -178,15 +178,16 @@
   // And what a worn Artifact lends (Shadowstep's Shadow Leap), known or not.
   const lentNow = () => s && (!camp || alive()) ? R.SPELLS.filter((k) => R.lent(s.hero, k)) : [];
   const castable = () => { const mine = own(); return [...mine, ...lentNow().filter((k) => !mine.includes(k))]; };
-  // A school's book of a tier (1, or 2 from the Loremaster): what it
+  // A school's book of a tier (1, or 2 and 3 from the Loremaster): what it
   // teaches, and whether the line knows all of it already.
-  const bookOf = (c, tier = 1) => tier === 2 ? B.schools[c].tier2 : { book: B.schools[c].book, spells: B.schools[c].spells };
+  const bookOf = (c, tier = 1) => tier > 1 ? B.schools[c]['tier' + tier] : { book: B.schools[c].book, spells: B.schools[c].spells };
   const bookDone = (c, tier = 1) => bookOf(c, tier).spells.every((k) => known.includes(k));
   // A spell that becomes castable and is in no slot goes into the first
   // empty one, top bar first, so learning a book needs no setting up.
   function fillBars() {
     for (const k of castable()) {
-      if (bars.some((b) => b.includes(k))) continue;
+      // Phoenix Heart works by itself: nothing to press.
+      if (B.spells[k].kind === 'passive' || bars.some((b) => b.includes(k))) continue;
       for (const b of bars) { const i = b.indexOf(null); if (i >= 0) { b[i] = k; break; } }
     }
   }
@@ -292,6 +293,7 @@
   // Places: none until the dungeon is first conquered, then one, plus each
   // bought. Every item marked counts, carried or in the chest.
   const allowance = () => quests.conquer ? 1 + heirsBought : 0;
+  const nextHeir = () => R.heirPrice(heirsBought, rescued('smith'), cleared('mines'), cleared('lowerMines'));
   const marked = () => chest.filter((it) => it.heir).length + (s && !s.over && (!camp || alive()) ? R.heirlooms(s.hero).length : 0);
   // The pack goes down with the level it waits on, every visit.
   const packHere = () => {
@@ -391,7 +393,7 @@
   // and the Cave of Abyss opens.
   function toTown(how) {
     const H = s.hero, D = R.heroD(H);
-    H.hp = D.hp; H.mp = D.mp; delete H.burn; delete H.poison; delete H.rust; delete H.boons; delete H.wards; delete H.riposte; delete H.mirror; s.go = null; s.trading = false;
+    H.hp = D.hp; H.mp = D.mp; delete H.burn; delete H.poison; delete H.rust; delete H.boons; delete H.wards; delete H.riposte; delete H.mirror; delete H.ashes; s.go = null; s.trading = false;
     const first = how === 'portal' && s.dungeon === 'trial' && !quests.conquer;
     if (first) quests.conquer = true;
     camp = true; sheet = false; page = 'dungeons'; target = null;
@@ -422,9 +424,10 @@
       if (opens.length) say([{ t: 'r-rare', msg: `He has work for your line, too: ${opens.join(', ')} (the Quests and Dungeons pages).` }]);
     }
     if (d === 'mines') say([{ t: 'r-rare', msg: `The smith keeps his word: a bigger chest. ${B.items.heirloom.mines.length} more heirloom places are for sale on the Items page.` }]);
-    if (d === 'lowerMines') say([{ t: 'r-rare', msg: `Under her there is ore, and under the ore a lamp, very old, still a quarter full. ${rescued('master') ? 'You take it home. "Mine," says the smith\'s old master, and will not say more.' : 'Somebody was here before you, and did not go back up this way.'}` }]);
+    if (d === 'lowerMines') packs();
+    if (d === 'lowerMines') say([{ t: 'good', msg: `The smith builds the chest out again: ${B.items.heirloom.lower.length} more heirloom places are for sale on the Items page. And your bag holds ${R.bagMax()} now, as will every heir's.` }, { t: 'r-rare', msg: `Under her there is ore, and under the ore a lamp, very old, still a quarter full. ${rescued('master') ? 'You take it home. "Mine," says the smith\'s old master, and will not say more.' : 'Somebody was here before you, and did not go back up this way.'}` }]);
     if (d === 'eastWing') say([{ t: 'r-rare', msg: `On his ring, among a hundred others, the key to a cabinet: ${rescued('alchemist') ? 'the alchemist\'s own' : 'an alchemist\'s, by the smell of it'}. ${rescued('alchemist') ? 'There' : 'Once they are free, there'} is a ${B.shop.wardAll.name.toLowerCase()} at the merchant's.` }]);
-    if (d === 'throne') say([{ t: 'r-rare', msg: 'The light goes out of the pillars one by one. "Then it is nobody\'s," says the Loremaster, when you tell it in town. "What it knew, I mean. The deep books, the ones I never dared to finish. Give me time."' }]);
+    if (d === 'throne') say([{ t: 'r-rare', msg: 'The light goes out of the pillars one by one. "Then it is nobody\'s," says the Loremaster, when you tell it in town. "What it knew, I mean. The deep books, the ones I never dared to finish. They are on the shelf for you now."' }, { t: 'good', msg: `The Loremaster sells a third book for each school of the elements, and Arcane: the Merchant page, ${B.schools.tier3Price} gold.` }]);
     say([{ t: 'r-rare', msg: `${D.name} is conquered.` }]);
     // The last of the three ends of the valley opens what lies behind them.
     if (!before.includes('throne') && dungeonOpen('throne')) say([{ t: 'r-rare', msg: `All three ends of the valley are quiet, and something behind them is not. The Loremaster has one more place for you: the ${DG('throne').name} (the Quests and Dungeons pages).` }]);
@@ -563,7 +566,7 @@
     it.take = !it.take; save(); draw();
   }
   function buyHeir() {
-    const p = R.heirPrice(heirsBought, rescued('smith'), cleared('mines'));
+    const p = nextHeir();
     if (!quests.conquer || p === null || bank.xp < p) return;
     bank.xp -= p; heirsBought++;
     say([{ t: 'good', msg: `Bought an heirloom place for ${p} experience: ${allowance()} in all.` }]);
@@ -573,10 +576,12 @@
   // school slot at once; with both slots taken, it waits for the camp.
   // Tier 2 (2026-12-17): the Loremaster's, in town once he is home, at
   // tier2Price for any school.
-  const bookPrice = (c, tier = 1) => tier === 2 ? (B.schools.tier2Test || B.schools.tier2Price) : B.schools[c].price;
+  // Tier 3 (2026-12-27): his too, once the Maelstrom is beaten.
+  const bookPrice = (c, tier = 1) => tier === 3 ? B.schools.tier3Price : tier === 2 ? (B.schools.tier2Test || B.schools.tier2Price) : B.schools[c].price;
+  const loreHas = (tier) => tier === 2 || (tier === 3 && cleared('throne'));
   const loreOpen = () => shopOpen() && camp && town() && rescued('loremaster');
   function buyBook(c, tier = 1) {
-    if (!shopOpen() || !bookOf(c, tier) || bookDone(c, tier) || (tier === 2 && !loreOpen())) return;
+    if (!shopOpen() || !bookOf(c, tier) || bookDone(c, tier) || (tier > 1 && !(loreOpen() && loreHas(tier)))) return;
     const S = B.schools[c], bk = bookOf(c, tier), p = bookPrice(c, tier), H = s.hero;
     if (H.gold < p) { say([{ t: 'warn', msg: `${bk.book} costs ${p} gold; you have ${H.gold}.` }]); draw(); return; }
     H.gold -= p;
@@ -668,7 +673,7 @@
     if (d < 0 ? canEdit() && R.shrink(mastery, k, a) : R.grow(mastery, k, a)) { save(); draw(); }
   }
   // ---- the guide (guide.js) ----
-  const deeds = () => ({ conquer: !!quests.conquer, shadow: !!(quests.books && quests.books.includes('assassination')), smith: rescued('smith'), lore: rescued('loremaster'), mines: dungeonOpen('mines'), prison: dungeonOpen('eastWing'), throne: dungeonOpen('throne'), alchemist: rescued('alchemist'), lower: dungeonOpen('lowerMines'), master: rescued('master') });
+  const deeds = () => ({ conquer: !!quests.conquer, shadow: !!(quests.books && quests.books.includes('assassination')), smith: rescued('smith'), lore: rescued('loremaster'), mines: dungeonOpen('mines'), prison: dungeonOpen('eastWing'), throne: dungeonOpen('throne'), alchemist: rescued('alchemist'), lower: dungeonOpen('lowerMines'), deep: cleared('throne'), master: rescued('master') });
   // A part of the game just opened: its card, once (Tom, 2026-12-22: the
   // log said the smith was free and never that he has a forge). Asked at
   // every draw, so it waits out whatever is in the way (another dialog, a
@@ -748,28 +753,30 @@
     save(); draw();
   }
   // Every action goes through here, so the rules see the Pick up choice.
-  const packs = () => R.setSack(rescued('miner') ? B.items.sack : 0);
+  const packs = () => R.setSack((rescued('miner') ? B.items.sack : 0) + (cleared('lowerMines') ? B.items.deepSack : 0));
   const play = (a) => { s.hero.leave = leave; packs(); return R.act(s, a); };
   const act = (a) => { if (camp || s.over) return; say(play(a)); after(); };
   // Cast the chosen spell: a 'self' spell needs no target.
   const castAt = (x, y) => {
     if (!cur) { say([{ t: 'warn', msg: 'You have no spell to cast.' }]); draw(); return; }
     if (B.spells[cur].kind === 'self' || B.spells[cur].kind === 'area') act({ type: 'cast', spell: cur });
-    else if (B.spells[cur].kind === 'move') {
+    else if (armed(cur)) {
       // Blink is one-shot: once you land, a map click casts what you had
-      // before it again.
-      const at = s.hero.x + ',' + s.hero.y;
+      // before it again. (The turn, not the tile: a Force Door moves nobody.)
+      const at = s.turn;
       act({ type: 'cast', x, y, spell: cur });
-      if (s.hero.x + ',' + s.hero.y !== at) { cur = blinkFrom || cur; blinkFrom = null; draw(); }
+      if (s.turn !== at) { cur = blinkFrom || cur; blinkFrom = null; draw(); }
     } else act({ type: 'cast', x, y, spell: cur });
   };
   // Blink is aimed at ground, not a monster (test 11): its key or slot arms
   // it, and the next click on the map is where you go. Esc disarms.
+  // A Force Door likewise: it goes in a gap, never at a monster.
   let blinkFrom = null;
+  const armed = (k) => B.spells[k].kind === 'move' || B.spells[k].travel === 'gate';
   const armBlink = (prev) => {
-    blinkFrom = prev && B.spells[prev].kind !== 'move' ? prev : blinkFrom;
+    blinkFrom = prev && !armed(prev) ? prev : blinkFrom;
     const sp = R.spell(mastery, cur);
-    say([{ t: 'muted', msg: `${sp.name}: click explored floor within ${Math.round(sp.range)} tiles, in a clear line. (Esc cancels.)` }]); draw();
+    say([{ t: 'muted', msg: `${sp.name}: click ${sp.travel === 'gate' ? `a gap up to ${sp.wide} wide` : 'explored floor'} within ${Math.round(sp.range)} tiles${sp.phases ? ', walls or not' : ', in a clear line'}. (Esc cancels.)` }]); draw();
   };
   // Cast without aiming: what F does, and a right-click on a slot (Tom,
   // 2026-12-14: self-buffing in one click). Self spells and anything with
@@ -777,14 +784,16 @@
   // anything aimed goes at the current target.
   const quickCast = () => {
     const S = cur && B.spells[cur];
-    if (S && S.kind === 'move') armBlink(null);
+    if (S && armed(cur)) armBlink(null);
+    // Drawing a Disintegrate in takes no aim; letting it go does.
+    else if (S && S.travel === 'beam' && !R.charged(s.hero, cur)) castAt(s.hero.x, s.hero.y);
     // A cone has no range but is aimed (Flame Fan): by key it goes at the
     // target like a bolt; "no range" alone sent it at your own feet.
-    else if (S && (S.kind === 'self' || S.kind === 'area' || (!S.range && S.travel !== 'cone'))) castAt(s.hero.x, s.hero.y);
+    else if (S && (S.kind === 'self' || S.kind === 'area' || (!S.range && !['cone', 'roll'].includes(S.travel)))) castAt(s.hero.x, s.hero.y);
     else if (target) castAt(target.x, target.y);
     // Shadow Leap may go where nothing is: it waits for a click.
     else if (S && S.travel === 'leap') { say([{ t: 'muted', msg: `${S.name}: nothing to strike in sight; click a tile to leap toward it.` }]); draw(); }
-    else { say([{ t: 'warn', msg: 'Nothing in sight to target.' }]); draw(); }
+    else { say([{ t: 'warn', msg: S && ['sky', 'ground', 'wall', 'roll', 'cloud', 'beam'].includes(S.travel) ? `Nothing in sight to target: click where ${S.name} should go.` : 'Nothing in sight to target.' }]); draw(); }
   };
   // Shift + a direction runs (Tom, 2026-12-13): step after step until the
   // way is blocked, a monster stands in it, you are hurt, a monster you can
@@ -848,7 +857,7 @@
     if (!castable().includes(k)) { say([{ t: 'warn', msg: `${B.spells[k].name} is not in a school you have in use.` }]); draw(); return; }
     const prev = cur;
     cur = k;
-    if (B.spells[k].kind === 'move') armBlink(prev); else quickCast();
+    if (armed(k)) armBlink(prev); else quickCast();
   }
   addEventListener('keydown', (ev) => {
     const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
@@ -856,7 +865,7 @@
     if (k === 'Escape') {
       if (modal === 'card') shutCard();
       else if (modal) modal = null;
-      else if (cur && B.spells[cur].kind === 'move' && !camp && !s.over) { cur = blinkFrom || 'bolt'; blinkFrom = null; say([{ t: 'muted', msg: 'Blink cancelled.' }]); }
+      else if (cur && armed(cur) && !camp && !s.over) { say([{ t: 'muted', msg: `${B.spells[cur].name} cancelled.` }]); cur = blinkFrom || 'bolt'; blinkFrom = null; }
       else if (sheet) shutSheet();
       else if (s.trading && !camp) s.trading = false;
       else if (!camp) openGuide();
@@ -1252,6 +1261,17 @@
       for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (Math.hypot(dx, dy) <= r + 0.5 && !R.wall(s, g.x + dx, g.y + dy)) cx.fillRect((g.x + dx) * T, (g.y + dy) * T, T, T);
       cx.beginPath(); cx.arc(C(g.x), C(g.y), (r + 0.5) * T, 0, 7); cx.stroke(); cx.setLineDash([]);
     }
+    // Its last spell: the ground it is about to land on, or its ball on the
+    // way to you; and the blizzard that stays.
+    const F = s.finale, Q = s.squall, mark = (c, r) => { const out = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (Math.hypot(dx, dy) <= r + 0.5) out.push([c.x + dx, c.y + dy]); return out; };
+    if (F && F.el !== 'storm') omen(mark(F, F.r), F.left, [F.x, F.y]);
+    if (Q) omen(mark(Q, Q.r), Q.left, [Q.x, Q.y]);
+    if (F && F.el === 'storm' && king) {
+      const b = F.ball || king;
+      cx.strokeStyle = 'rgba(255,120,95,.7)'; cx.setLineDash([3, 4]); cx.beginPath(); cx.moveTo(C(b.x), C(b.y)); cx.lineTo(C(H.x), C(H.y)); cx.stroke(); cx.setLineDash([]);
+      if (F.ball) { cx.fillStyle = 'rgba(255,240,140,.9)'; cx.beginPath(); cx.arc(C(b.x), C(b.y), T * 0.4, 0, 7); cx.fill(); cx.strokeStyle = '#ff5a46'; cx.lineWidth = 2; cx.stroke(); cx.lineWidth = 1; }
+      else { cx.fillStyle = 'rgba(255,120,95,1)'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = 'bold 15px monospace'; cx.fillText(String(Math.max(1, Math.ceil(F.left - 1e-9))), C(b.x), C(b.y) - T); }
+    }
     if (king && king.act && king.wears === 'fire' && R.los(s, king.x, king.y, H.x, H.y)) {
       cx.strokeStyle = 'rgba(255,120,60,.9)'; cx.lineWidth = king.act; cx.beginPath(); cx.moveTo(C(king.x), C(king.y)); cx.lineTo(C(H.x), C(H.y)); cx.stroke(); cx.lineWidth = 1;
     }
@@ -1260,8 +1280,16 @@
     for (const b of s.ice || []) {
       const i = b.y * s.w + b.x;
       if (!s.seen[i]) continue;
+      // A force door: not ice, though it stands where ice would.
+      if (b.door) {
+        cx.fillStyle = `rgba(152,168,255,${s.vis[i] ? 0.4 : 0.15})`; cx.fillRect(b.x * T, b.y * T, T, T);
+        cx.strokeStyle = B.spells.door.color; cx.lineWidth = 2; cx.strokeRect(b.x * T + 2, b.y * T + 2, T - 4, T - 4); cx.lineWidth = 1;
+        cx.fillStyle = '#fff'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = 'bold 12px monospace'; cx.fillText(String(Math.max(1, Math.ceil(b.left - 1e-9))), C(b.x), C(b.y) + 1);
+        continue;
+      }
       const full = Math.round(R.spell(mastery, 'field').blows), a = s.vis[i] ? 0.25 + 0.35 * Math.min(1, b.hits / full) : 0.15;
-      cx.fillStyle = `rgba(190,232,255,${a})`; cx.fillRect(b.x * T + 2, b.y * T + 2, T - 4, T - 4);
+      // A glacier's is a deeper blue: Ice Burst does twice as much there.
+      cx.fillStyle = b.deep ? `rgba(110,180,240,${a})` : `rgba(190,232,255,${a})`; cx.fillRect(b.x * T + 2, b.y * T + 2, T - 4, T - 4);
       // One that is not yours, and stops you, has a red edge.
       cx.strokeStyle = !s.vis[i] ? '#6a7c88' : b.foe ? '#ff8a78' : '#e0f8ff'; cx.strokeRect(b.x * T + 2.5, b.y * T + 2.5, T - 5, T - 5);
     }
@@ -1276,15 +1304,33 @@
       cx.fillStyle = 'rgba(255,190,80,.75)'; cx.font = 'bold 12px monospace'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
       cx.fillText('^', C(f.x), C(f.y) + 3);
     }
-    // Thundercloud (storm II): the tiles it strikes, shaded, a dashed
-    // circle round them, and its turns left in the corner.
-    if (s.cloud) {
-      const c = s.cloud, col = B.spells.cloud.color, r = B.spells.cloud.radius;
-      cx.fillStyle = 'rgba(120,140,220,.16)';
+    // Your own firewall, as burning ground is but framed in its colour.
+    if (s.firewall) for (const [x, y] of s.firewall.tiles) {
+      if (!s.seen[y * s.w + x]) continue;
+      cx.fillStyle = 'rgba(255,130,40,.4)'; cx.fillRect(x * T + 1, y * T + 1, T - 2, T - 2);
+      cx.strokeStyle = B.spells.firewall.color; cx.strokeRect(x * T + 1.5, y * T + 1.5, T - 3, T - 3);
+      cx.fillStyle = 'rgba(255,220,130,.95)'; cx.font = 'bold 12px monospace'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+      cx.fillText(s.firewall.tiles[0][0] === x && s.firewall.tiles[0][1] === y ? String(s.firewall.left) : '^', C(x), C(y) + 1);
+    }
+    // The ball of lightning, and the way it has to roll.
+    if (s.ball) {
+      const b = s.ball, [x, y] = b.tiles[b.i], [ex, ey] = b.tiles[b.tiles.length - 1], [sx, sy] = b.tiles[0], col = B.spells.ball.color;
+      cx.strokeStyle = 'rgba(248,248,160,.3)'; cx.setLineDash([2, 5]); cx.beginPath(); cx.moveTo(C(sx), C(sy)); cx.lineTo(C(ex), C(ey)); cx.stroke(); cx.setLineDash([]);
+      cx.fillStyle = 'rgba(248,248,160,.16)'; cx.fillRect((x - 1) * T, (y - 1) * T, 3 * T, 3 * T);
+      cx.fillStyle = col; cx.beginPath(); cx.arc(C(x), C(y), T * 0.34, 0, 7); cx.fill();
+      cx.fillStyle = '#222'; cx.font = 'bold 11px monospace'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(String(b.left), C(x), C(y) + 1);
+    }
+    // What lies on the ground in a circle: a meteor on its way, a blizzard,
+    // a well, a thundercloud (storm II). The tiles shaded, a dashed circle
+    // round them, and the turns left in the corner.
+    const zones = [...(s.meteors || []).map((q) => [q, 'meteor']), ...(s.blizzard ? [[s.blizzard, 'blizzard']] : []), ...(s.well ? [[s.well, 'well']] : []), ...(s.cloud ? [[s.cloud, 'cloud']] : [])];
+    for (const [c, k] of zones) {
+      const col = B.spells[k].color, r = B.spells[k].radius;
+      cx.fillStyle = k === 'cloud' ? 'rgba(120,140,220,.16)' : col + (k === 'meteor' ? '3a' : '22');
       for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (Math.hypot(dx, dy) <= r + 0.5) cx.fillRect((c.x + dx) * T, (c.y + dy) * T, T, T);
       cx.strokeStyle = col; cx.setLineDash([2, 3]); cx.beginPath(); cx.arc(C(c.x), C(c.y), (r + 0.5) * T, 0, 7); cx.stroke(); cx.setLineDash([]);
       cx.fillStyle = col; cx.font = 'bold 11px monospace'; cx.textAlign = 'right'; cx.textBaseline = 'top';
-      cx.fillText(String(c.left), (c.x + r + 1) * T - 3, (c.y - r) * T + 3);
+      cx.fillText(String(Math.max(1, Math.ceil(c.left - 1e-9))), (c.x + r + 1) * T - 3, (c.y - r) * T + 3);
     }
     cx.textAlign = 'center'; cx.textBaseline = 'middle';
     const marks = [[s.stairs.down, '>', '#f0d070', '#8a7a48'], [s.stairs.up, '<', '#f0d070', '#8a7a48'], [s.portal, 'O', '#d08cff', '#6e4a88'],
@@ -1305,7 +1351,7 @@
     if (aimed) {
       cx.strokeStyle = 'rgba(130,150,255,.18)'; cx.setLineDash([4, 4]);
       // A cone's reach is its length (it has no range: NaN drew nothing).
-      cx.beginPath(); cx.arc(C(H.x), C(H.y), ((sp.range ?? sp.length) + 0.5) * T, 0, 7); cx.stroke(); cx.setLineDash([]);
+      cx.beginPath(); cx.arc(C(H.x), C(H.y), ((sp.range ?? sp.length ?? -0.5) + 0.5) * T, 0, 7); cx.stroke(); cx.setLineDash([]);
     }
     if (sp && sp.kind === 'area' && !camp && !s.over) {
       cx.fillStyle = sp.color + '1c';
@@ -1383,6 +1429,8 @@
       if (t.adapts) { const [c, v] = Object.entries(m.learnt || {}).sort((a, b) => b[1] - a[1])[0] || [], known = v > 0; cx.strokeStyle = known ? B.schools[c].color : t.color; cx.lineWidth = known ? 2 + 4 * v : 2; cx.beginPath(); cx.arc(C(m.x), C(m.y), T * 0.56, 0, 7); cx.stroke(); cx.lineWidth = 1; }
       if (m.ward > 0) { cx.strokeStyle = 'rgba(190,235,255,.8)'; cx.strokeRect(m.x * T + 2.5, m.y * T + 2.5, T - 5, T - 5); }
       if (m.frozen > 0) { cx.fillStyle = 'rgba(224,248,255,.18)'; cx.fill(); }
+      // Maelstrom, drawing in its last spell: nothing reaches it.
+      if (t.casts && s.finale) { cx.strokeStyle = '#e8e8f4'; cx.lineWidth = 4; cx.beginPath(); cx.arc(C(m.x), C(m.y), T * 0.7, 0, 7); cx.stroke(); cx.lineWidth = 1; }
       // Maelstrom, spent: a green ring, now is the time.
       if (m.slack > 0) { cx.strokeStyle = '#70f090'; cx.lineWidth = 3; cx.beginPath(); cx.arc(C(m.x), C(m.y), T * 0.62, 0, 7); cx.stroke(); cx.lineWidth = 1; }
       cx.fillStyle = t.color; cx.font = 'bold 14px monospace';
@@ -1469,11 +1517,23 @@
     leap: 'Leaps in a straight line toward the tile you aim at, as far as its range, and strikes the first monster it meets, as Exploit does: weaknesses add to the hit, armour is ignored. Walls, ice and monsters stop it; it never passes one. With nothing to strike it only moves you. It lands before a sleeper notices you, so the strike counts it unaware. Landing, every other monster within 2 tiles takes half its power (no weakness, armour ignored). Until your next action you dodge 25% more, arrows too (50% at most in all, and none in plate).',
     counter: 'While it lasts, every melee blow you dodge from a monster beside you is struck back, armour ignored. It adds no dodge of its own: Dexterity and Stalk decide how often. Arrows are not answered.',
     bridge: 'Strength counts as at least this share of your Intelligence, and Intelligence of your Strength, gear included: put your points and gear in one and both your weapon and your spells use it. The price is part of your mana pool, held back until it lapses; nothing is spent to cast it.',
+    meteor: `Falls on any floor you have seen, walls in the way or not, ${B.spells.meteor.delay} turns after the cast: everything within ${B.spells.meteor.radius} tiles of the middle takes the hit and burns (${Math.round(B.spells.meteor.burn * 100)}% of it again over ${B.spells.meteor.burnTurns} turns). Nothing hears it coming, so sleepers stay where they are; what it does not kill, it wakes. Never hurts you.`,
+    firewall: `A line of fire across the way you aim; where a hall is too narrow for all of it, the rest runs on down the hall. A monster is hit and set burning (${Math.round(B.spells.firewall.burn * 100)}% of the hit again) once a turn, for standing in it, walking through it, or being thrown across it by Explosion. Never hurts you. One at a time.`,
+    phoenix: `Nothing to cast: once a dive, a blow that would kill you leaves you ${Math.round(B.spells.phoenix.back * 100)}% of your health instead, and puts out what burns or poisons you. Going to town makes it ready again. Works while Fire is one of your schools.`,
+    well: `Each turn, once the monsters have moved, drags everything within ${B.spells.well.radius} tiles of its middle, in a clear line of it, ${B.spells.well.pull} tiles in (${B.spells.well.heavy} if heavy) and cripples it: half speed, and a weakness Exploit counts. It wakes sleepers. Bosses are crippled, not dragged. No damage: put something else in the middle.`,
+    disint: `Takes two casts. The first draws it in, and pays; the second, free, lets it go where you aim. Hits everything on the line to the end of its range, through monsters, walls and all armour, and leaves the wall it went through open. Drawn in, it keeps ${B.spells.disint.hold} moves.`,
+    door: `Closes a gap up to ${B.spells.door.wide} tiles across, from wall to wall. You and your spells go through it; no monster does, nor anything thrown, shot or breathed. Its key or slot arms it, then click the gap. Things that dig or blink can still find another way round.`,
+    blizzard: `On a spot you can see: everything within ${B.spells.blizzard.radius} tiles is hit and chilled (half speed) at the cast and each turn it lasts, walls or not. One at a time.`,
+    glacier: `Ice on every free tile within ${B.spells.glacier.radius} of a spot you can see, 20 blocks in the open. What stands there is boxed in and chilled, and breaks a block in ${B.spells.glacier.blows} blows. You walk over it. Ice Burst does twice as much to anything beside a glacier's block, however far off.`,
+    ice3: `Ice Armor 1 and 2 in one, and better than either: both are refused while it holds. The shell soaks ${B.spells.ice3.flat} damage plus a share of your max health, and all of the hit that breaks it, however big. The armour, and an aura that chills monsters within ${B.spells.ice3.radius} tiles, go on after the shell is gone.`,
+    ball: `Rolls away from you until it meets a wall, then back, and so on for ${B.spells.ball.turns} turns. On every tile it zaps whatever is within ${B.spells.ball.radius} of it for a share of that monster's full health: a quarter as much on a boss. Intelligence and gear do not change it, only Pierce does, so save it for the big ones. One at a time.`,
+    quicken: `${B.spells.quicken.x} actions a turn for ${B.spells.quicken.turns} turns, moving, casting or striking, and your other spells cost half as much meanwhile. The cast itself takes an ordinary turn.`,
+    blink2: 'Its key or slot arms it; then click any explored floor in range, through walls or not. A monster beside where you land loses its next action (never two running).',
     cloud: `A cloud over a tile you can see (your own included): each turn it strikes up to ${B.spells.cloud.strikes} different monsters under it (radius ${B.spells.cloud.radius}, 21 tiles), at random, once each, while you cast something else: a lone monster takes one strike a turn. One at a time: casting again moves it and renews it. No shock.`,
   };
   const LABEL = { share: 'Counts as', power: 'Damage', cost: 'Mana cost', range: 'Range', splash: 'Splash', pierce: 'Pierce', kindle: 'Kindle', hold: 'Hold', duration: 'Lasts', melt: 'Melts in', blows: 'Blows', absorb: 'Absorbs', shock: 'Shock', silence: 'Silence', jumps: 'Jumps', mist: 'Mist',
     debuff: 'Weakness', refund: 'Kill refund', reach: 'Reach', cut: 'Notice', dodge: 'Dodge', bypass: 'Armour', cripple: 'Cripple',
-    radius: 'Radius', slam: 'Slam', push: 'Push', x: 'Spell damage', reserve: 'Held back', length: 'Length', ignite: 'Burn cashed', save: 'Fire mana', hot: 'Fire damage', arms: 'Field arms', armour: 'Armour', astray: 'Astray', turns: 'Lasts' };
+    radius: 'Radius', slam: 'Slam', push: 'Push', x: 'Spell damage', reserve: 'Held back', length: 'Length', ignite: 'Burn cashed', save: 'Fire mana', hot: 'Fire damage', arms: 'Field arms', armour: 'Armour', astray: 'Astray', turns: 'Lasts', long: 'Length', pct: 'Damage', speed: 'Rolls' };
   // A cone's tiles aimed along an axis (Flame Fan), as rules.js counts them.
   const coneN = (len) => { let n = 0; for (let y = -6; y <= 6; y++) for (let x = 1; x <= 6; x++) { const d = Math.hypot(x, y); if (d <= len + 0.5 && Math.abs(y) <= x) n++; } return n; };
   // Tiles within r of you, yourself left out (Explosion's radius reaches 5).
@@ -1515,6 +1575,9 @@
       : a === 'power' ? `${Math.round((p.power - p.spread) * X)}–${Math.round((p.power + p.spread) * X)}${p.shards ? ' a shard' : p.travel === 'cloud' ? ' a strike' : ''}`
       : a === 'astray' ? `${Math.round(p.astray * 100)}% of arrows`
       : a === 'turns' ? `${Math.round(p.turns)} turns`
+      : a === 'long' ? `${Math.round(p.long)} tiles`
+      : a === 'pct' ? `${Math.round(p.pct * 100)}% of its full health a zap`
+      : a === 'speed' ? `${Math.round(p.speed)} tiles a turn`
       : a === 'debuff' ? `+${Math.round(p.debuff * 100)}%${p.debuffMax === 1 ? ', one' : ` each, ${p.debuffMax} at most`}`
       : a === 'refund' ? (p.refund ? `+${p.refund} mana a kill` : 'none')
       : a === 'cripple' ? `${Math.round(p.cripple)} turns`
@@ -1561,13 +1624,13 @@
     const rows = (S.power && !S.martial && !('power' in S.grow) ? `<div class="row"><span class="lbl">Damage</span><span>${val('power')} <span class="muted">(fixed)</span></span><span></span></div>` : '')
       + Object.keys(S.grow).map((a) => `<div class="row"><span class="lbl">${LABEL[a]}</span><span><span data-pv>${val(a)}</span> <span class="muted">(lv ${m[a]}/${cap(a)}${a === 'cost' && thrift ? `, −${Math.round(thrift * 100)}%${R.heartOf(s.hero) && S.school === 'fire' ? ' with Fire Heart' : ' gear'}` : ''}${a === 'cost' && K.spellCost ? `, +${K.spellCost} armour` : ''}${a === 'power' && gearX ? `, gear +${Math.round(gearX * 100)}%` : ''}${a === 'power' && wand > 1 ? `, wand +${Math.round((wand - 1) * 100)}%${S.through ? ' on one foe' : ''}` : ''}${a === 'power' && heat > 1 ? `, with Fire Heart +${Math.round((heat - 1) * 100)}%` : ''})</span></span>
       <span>${btn(a, -1, canEdit() && m[a] > 0, '−')}${btn(a, 1, free > 0 && m[a] < cap(a), '+')}</span></div>`).join('');
-    const fixed = [S.kind === 'self' ? 'on yourself' : null, S.kind === 'area' && !S.martial ? 'around you' : null, S.travel === 'lob' ? 'lobbed' : null, S.travel === 'cone' ? 'a cone from you' : null,
+    const fixed = [S.kind === 'self' ? 'on yourself' : null, S.kind === 'area' && !S.martial ? 'around you' : null, S.travel === 'lob' ? 'lobbed' : null, S.kind === 'passive' ? 'works by itself' : null, ['sky', 'ground'].includes(S.travel) ? `radius ${S.radius} (${around(S.radius + 0.5) + 1} tiles)` : null, k === 'ice3' ? `${Math.round(S.duration * R.lastX())} moves` : null, k === 'ball' || k === 'quicken' ? `${S.turns} turns` : null, S.travel === 'cone' ? 'a cone from you' : null,
       S.martial && S.kind === 'attack' && S.travel !== 'leap' ? 'melee' : 'range' in S && !('range' in S.grow) ? `range ${S.minRange ? `${S.minRange}–` : ''}${S.range}` : null,
       !('cost' in S.grow) && S.cost ? `${R.costOf(mastery, s.hero, k)} mana` : null, S.splash && !('splash' in S.grow) ? splashShape(S.splash) : null, S.trial ? 'trial' : null].filter(Boolean).join(' · ');
     const learns = R.isUtility(k) ? `<div class="muted">Learns from every hit your other ${B.schools[S.school].name.toLowerCase()} ${B.schools[S.school].martial ? 'skills' : 'spells'} land, never from its own casts.</div>` : '';
     return `<div class="card" style="border-color:${S.color}55"><h3 style="color:${S.color}">${S.name} <span class="muted small">${B.schools[S.school].name}${fixed ? ' · ' + fixed : ''}</span></h3>
       ${rows}<div class="muted">${NOTE[k] || ''}</div>${learns}${R.lent(s.hero, k) ? `<div class="t-r-artifact">${own().includes(k) ? `Free every ${R.kit(s.hero).freeLeap} turns while you wear Shadowstep.` : `Lent by Shadowstep: free, every ${R.kit(s.hero).freeLeap} turns. It learns nothing until you take up ${B.schools[S.school].name}.`}</div>` : ''}
-      <div class="muted small" style="margin-top:4px">${Math.floor(m.hits)} hits · ${got} of ${B.mastery.pool} points${m.plus ? ` <span class="t-r-epic">+${m.plus} from gear</span>` : ''}${next ? ` · next at ${next}` : ' · pool full'}${free > 0 ? ` · <b class="t-good">${free} to place</b>` : ''}${m.born >= 1 ? ` · ${Math.floor(m.born)} inherited` : ''}</div></div>`;
+      <div class="muted small" style="margin-top:4px">${S.kind === 'passive' ? `Nothing to master.${!camp && R.rises(s.hero) ? ' <b class="t-good">Ready.</b>' : s.hero.ashes ? ' Spent for this dive.' : ''}` : `${Math.floor(m.hits)} hits · ${got} of ${B.mastery.pool} points${m.plus ? ` <span class="t-r-epic">+${m.plus} from gear</span>` : ''}${next ? ` · next at ${next}` : ' · pool full'}${free > 0 ? ` · <b class="t-good">${free} to place</b>` : ''}${m.born >= 1 ? ` · ${Math.floor(m.born)} inherited` : ''}`}</div></div>`;
   }
 
   function panels() {
@@ -1591,11 +1654,14 @@
     if (bf.sense) on.push(`<div style="color:${B.spells.sense.color}">Sensing ${bf.sense.radius} · <b>${bf.sense.left}</b></div>`);
     if (bf.light) on.push(`<div style="color:${B.spells.ember.color}">Ember light +${bf.light.plus} · <b>${bf.light.left}</b></div>`);
     if (bf.stalk) on.push(`<div style="color:${B.spells.stalk.color}">Stalking: notice −${bf.stalk.cut}, dodge +${Math.round(bf.stalk.dodge * 100)}% · <b>${bf.stalk.left}</b></div>`);
-    if (bf.ice) on.push(`<div style="color:${B.spells.ice.color}">Ice ${bf.ice.absorb}/${bf.ice.max} · <b>${bf.ice.left}</b></div>`);
+    if (bf.ice) on.push(`<div style="color:${B.spells.ice.color}">Ice ${bf.ice.absorb}/${bf.ice.max}${bf.ice.deep ? ', and the hit that breaks it' : ''} · <b>${bf.ice.left}</b></div>`);
+    if (bf.quick) on.push(`<div style="color:${B.spells.quicken.color}">Quickened: ${bf.quick.x} actions a turn, spells at half mana · <b>${bf.quick.left}</b></div>`);
+    if (bf.charge) on.push(`<div style="color:${B.spells.disint.color}">Disintegrate drawn in: <b>cast it again to let it go</b> · <b>${bf.charge.left}</b></div>`);
+    if (!camp && R.rises(H)) on.push(`<div style="color:${B.spells.phoenix.color}">Phoenix Heart: <b>ready</b></div>`);
     if (bf.counter) on.push(`<div style="color:${B.spells.counter.color}">Answering blade: ${Math.round(bf.counter.power * 100)}% back on a dodge · <b>${bf.counter.left}</b></div>`);
     if (bf.bridge) on.push(`<div style="color:${B.spells.bridge.color}">Whetted mind: Str/Int at least ${Math.round(bf.bridge.share * 100)}% of the other · <b>${bf.bridge.left}</b></div>`);
     if (bf.tailwind) on.push(`<div style="color:${B.spells.tailwind.color}">Tailwind: half-turn steps, ${Math.round(bf.tailwind.astray * 100)}% astray · <b>${bf.tailwind.left}</b></div>`);
-    if (bf.ice2) on.push(`<div style="color:${B.spells.ice2.color}">Ice armor 2: +${bf.ice2.armour} armour, frost aura ${bf.ice2.radius} · <b>${bf.ice2.left}</b></div>`);
+    if (bf.ice2) on.push(`<div style="color:${B.spells.ice2.color}">Ice armor ${bf.ice2.deep ? 3 : 2}: +${bf.ice2.armour} armour, frost aura ${bf.ice2.radius} · <b>${bf.ice2.left}</b></div>`);
     if (bf.heart) on.push(`<div style="color:${B.spells.fireHeart.color}">Fire heart: fire −${Math.round(bf.heart.save * 100)}% mana, +${Math.round((bf.heart.hot || 0) * 100)}% damage · <b>${bf.heart.left}</b></div>`);
     if (bf.aura) on.push(`<div style="color:${B.spells.aura.color}">Mana aura: spells +${Math.round((bf.aura.x - 1) * 1000) / 10}%, ${Math.round(bf.aura.reserve * 100)}% held · <b>${bf.aura.left}</b></div>`);
     if (bf.chill) on.push(`<div style="color:${B.monsters.frostJackal.color}">Chilled: half speed${K.chillGuard ? `, hits on you −${pct(K.chillGuard)}` : ''} · <b>${bf.chill.left}</b></div>`);
@@ -1606,6 +1672,10 @@
       if (s.fork) warn('Lightning down the line: get off it', s.fork.left);
       if (s.gale) warn('Its thundercloud: get out from under', s.gale.left);
       if (king && king.act && king.wears === 'fire') warn('Ignite: get out of its sight', 5 - king.act);
+      if (s.finale && s.finale.ball) on.push('<div style="color:#ff8a70">Its lightning is coming for you: <b>put stone between you</b></div>');
+      else if (s.finale) warn({ fire: 'A meteor, where the mark is: be off it', cold: 'A blizzard, where the mark is, and it stays: be out of it', storm: 'Ball lightning, straight at you: get behind stone' }[s.finale.el], s.finale.left);
+      if (s.finale) on.push('<div style="color:#e8e8f4">Nothing hurts the Maelstrom until its spell is over</div>');
+      if (s.squall && Math.hypot(H.x - s.squall.x, H.y - s.squall.y) <= s.squall.r + 0.5) warn('You are in its blizzard: get out', s.squall.left);
       if (king && king.slack > 0) on.push(`<div style="color:#70f090">The Maelstrom is spent: x${R.MT(king).casts.open} damage · <b>${n(king.slack)}</b></div>`);
     }
     if (H.burn && !camp) on.push(`<div style="color:${B.spells.fireball.color}">Burning: ${H.burn.per} a turn${K.burnX ? `, your damage +${pct(K.burnX)}` : ''} · <b>${H.burn.left}</b></div>`);
@@ -1772,6 +1842,7 @@
     const changes = t.shifts && m.awake ? ` Turns to ${El(types[(types.indexOf(m.wears) + 1) % 3])} after ${m.shiftT == null ? t.shifts.every : m.shiftT} more of its actions.`
       : t.mirror && m.mirror ? ` <span style="color:${t.color}">Mirrors ${m.mirror === 'staff' ? 'your staff' : `<b style="color:${B.schools[m.mirror].color}">${B.schools[m.mirror].name.toLowerCase()}</b>`}: ${Math.round(t.mirror * 100)}% less from it, until something else hits it.</span>`
       : t.adapts && Object.values(m.learnt || {}).some((v) => v > 0) ? ` Has learned ${Object.entries(m.learnt).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([c, v]) => `${El(c)} ${Math.round(v * 100)}%`).join(', ')}.`
+      : t.casts && s.finale ? ' <span style="color:#e8e8f4">Drawing in its last spell: nothing hurts it until that is over.</span>'
       : t.casts && m.slack > 0 ? ` <span style="color:#70f090">Spent: x${t.casts.open} damage from everything.</span>` : '';
     const leapIn = changes || (t.dives && m.awake && m.upT > 0 ? ` <span style="color:${t.color}">Goes under in ${Math.max(1, Math.ceil(m.upT - 1e-9))}.</span>` : t.leap && m.awake ? ` <span style="color:${t.color}">${m.leapT > 1 ? `Leaps again in ${m.leapT} of its actions.` : 'Ready to leap.'}</span>` : '');
     if (m.guard) tags.unshift(`guards ${m.guard}'s pack: half again as hardy, twice the experience`);
@@ -2037,9 +2108,9 @@
   }
   function itemsPage() {
     packs();
-    const live = gearOk(), H = s.hero, price = R.heirPrice(heirsBought, rescued('smith'), cleared('mines')), cap = allowance();
+    const live = gearOk(), H = s.hero, price = nextHeir(), cap = allowance();
     const heirRow = quests.conquer
-      ? `<div class="row"><span>Heirlooms: <b>${marked()} of ${cap}</b> places · banked experience <b>${bank.xp}</b></span>${price === null ? `<span class="muted small">Your line can keep no more heirlooms${rescued('smith') && cleared('mines') ? '' : ' for now'}.</span>` : `<button data-do="buyHeir" ${bank.xp >= price ? '' : 'disabled'}>Buy a place: ${price} experience</button>`}</div>`
+      ? `<div class="row"><span>Heirlooms: <b>${marked()} of ${cap}</b> places · banked experience <b>${bank.xp}</b></span>${price === null ? `<span class="muted small">Your line can keep no more heirlooms${rescued('smith') && cleared('mines') && cleared('lowerMines') ? '' : ' for now'}.</span>` : `<button data-do="buyHeir" ${bank.xp >= price ? '' : 'disabled'}>Buy a place: ${price} experience</button>`}</div>`
       : `<div class="muted small">Heirlooms open to your line when the dungeon is first conquered (Quests). Until then, a death loses everything carried but the best rare piece and half the gold, left in a pack where you fell.</div>`;
     const tools = `<div class="tools"><span class="muted small">Show</span>${Object.entries(FILTERS).map(([k, [n]]) => `<button data-do="filter" data-v="${k}" class="${k === itemFilter ? 'on' : ''}">${n}</button>`).join('')}
       <span class="muted small" style="margin-left:10px">Sort</span>${Object.entries(SORTS).map(([k, n]) => `<button data-do="sort" data-v="${k}" class="${k === itemSort ? 'on' : ''}">${n}</button>`).join('')}
@@ -2073,12 +2144,12 @@
       else if (who === 'master') q.push({ done: rescued('master'), name: 'Find the smith\'s old master', what: `Went down into the ${D.name} nineteen years ago to look at the ore. Somebody is still hammering on depth ${dp}.`,
         reward: `The last part of the smith's trade: change the signature of an epic at his forge, ${B.items.forge.sign} ingots a try.` });
       else if (who === 'miner') q.push({ done: rescued('miner'), name: 'Find the lost miner', what: `The smith knew a crew who never came up from the ${D.name}. One of them left a light on depth ${dp}.`,
-        reward: `Bigger packs for every hero of your line: ${B.items.bag + B.items.sack} places in the bag, not ${B.items.bag}.` });
+        reward: `Bigger packs for every hero of your line: ${B.items.sack} more places in the bag.` });
       const he = bossT.they || 'he', El = D.bossDrop && D.bossDrop !== 'any' && B.schools[D.bossDrop].name.toLowerCase();
       q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.casts ? 'It fights with your own spells, in the order you would cast them: see what is coming, and don\'t be there; ' : bossT.throws ? `${he[0].toUpperCase() + he.slice(1)} hurls fire as far as ${bossT.throws} tiles, so running won't help: use walls; ` : bossT.mother ? 'She never moves and never has to: the ground round you goes bad, and what drops off her walks. Keep her in sight, or she heals; ' : bossT.dives ? `${he[0].toUpperCase() + he.slice(1)} spends half the fight under the floor, where nothing reaches ${he === 'it' ? 'it' : 'them'}, and comes up under you: strike while you can, and get off cracked ground; ` : bossT.opens ? `His room has four cells in it, and he opens them on you one after another. Open them yourself first, or be quick; ` : bossT.leap ? `${he[0].toUpperCase() + he.slice(1)} leaps to you from ${bossT.leap.range} tiles away and strikes as he lands, so distance won't help for long; ` : bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${bossT.opens ? 'he notices late.' : bossT.mother ? 'fire burns the spores away.' : `${he} does not wait alone.`}`,
         reward: D.prize ? `${S ? S.book : 'A book'}: a taboo school, sold nowhere. The way out opens where he falls.` : D.frees === 'loremaster' ? 'The Loremaster, freed: books, and what your line was never told. The way out opens where he falls.'
           : D.bossDrop === 'any' ? `Every time ${he} falls, a piece against one of the three elements: resistance on a rare, or Pierce on an epic. The way out opens where ${he} falls.`
-          : D.bossDrop ? `Every time ${he} falls, a piece against the ${El}: ${El} resistance on a rare, or ${El} Pierce on an epic. The way out opens where ${he} falls.` : d === 'lowerMines' ? `${D.bossIngots} ingots every time ${he} falls. The way out opens where ${he} falls.` : d === 'mines' ? `${B.items.heirloom.mines.length} more heirloom places, bought with experience (${B.items.heirloom.mines.join(', ')}). ${D.bossIngots} ingots every time ${he} falls. The way out opens where ${he} falls.` : d === 'eastWing' ? `The key to the alchemist's cabinet: a potion for all three elements at once, sold in town once they are free. The way out opens where ${he} falls.` : `The way out opens where ${he} falls.` });
+          : D.bossDrop ? `Every time ${he} falls, a piece against the ${El}: ${El} resistance on a rare, or ${El} Pierce on an epic. The way out opens where ${he} falls.` : d === 'lowerMines' ? `${B.items.heirloom.lower.length} more heirloom places, bought with experience (${B.items.heirloom.lower.join(', ')}), and ${B.items.deepSack} more places in every hero's bag. ${D.bossIngots} ingots every time ${he} falls. The way out opens where ${he} falls.` : d === 'mines' ? `${B.items.heirloom.mines.length} more heirloom places, bought with experience (${B.items.heirloom.mines.join(', ')}). ${D.bossIngots} ingots every time ${he} falls. The way out opens where ${he} falls.` : d === 'eastWing' ? `The key to the alchemist's cabinet: a potion for all three elements at once, sold in town once they are free. The way out opens where ${he} falls.` : `The way out opens where ${he} falls.` });
     }
     if (pack) {
       const T = B.monsters[pack.killer], P = pack;
@@ -2333,12 +2404,12 @@
           <button data-do="book" data-v="${c}" ${!done && H.gold >= p ? '' : 'disabled'}>${done ? 'known' : `${p} gold`}</button></div>`;
       }).join('')}
       ${loreOpen() ? `<h3 style="color:#c8a8ff;margin-top:10px">The Loremaster's books</h3>
-      ${B.schools.order.filter((c) => B.schools[c].tier2).map((c) => {
-        const S = B.schools[c], bk = S.tier2, done = bookDone(c, 2), p = bookPrice(c, 2);
+      ${(loreHas(3) ? [3, 2] : [2]).map((tier) => `${tier === 3 ? '<div class="muted small">"The deep books. Somebody copied these down by watching the Maelstrom from a long way off. I only had to finish the sentences."</div>' : ''}${B.schools.order.filter((c) => bookOf(c, tier)).map((c) => {
+        const S = B.schools[c], bk = bookOf(c, tier), done = bookDone(c, tier), p = bookPrice(c, tier);
         const teaches = bk.spells.map((k) => known.includes(k) ? `<s>${B.spells[k].name}</s>` : B.spells[k].name).join(', ');
         return `<div class="row"><span><b style="color:${S.color}">${bk.book}</b><br><span class="muted">${teaches}</span></span>
-          <button data-do="book" data-v="${c}:2" ${!done && H.gold >= p ? '' : 'disabled'}>${done ? 'known' : `${p} gold`}</button></div>`;
-      }).join('')}
+          <button data-do="book" data-v="${c}:${tier}" ${!done && H.gold >= p ? '' : 'disabled'}>${done ? 'known' : `${p} gold`}</button></div>`;
+      }).join('')}`).join('')}
       <div class="muted small">"A second book for each school. I have written them all out again from memory."</div>
       ${B.schools.tier2Test ? `<div class="small" style="color:#ffb070">Testing price: ${B.schools.tier2Test} gold, not ${B.schools.tier2Price} (balance.js schools.tier2Test).</div>` : ''}` : ''}
       <div class="muted" style="margin-top:6px">You have ${H.gold} gold. Bought gear goes on at once; what it replaces goes to your bag. A book is learned for good: your heirs keep it.${camp ? '' : ' Walk away (or Esc) to stop trading.'}</div>`;
@@ -2347,7 +2418,7 @@
   function pickHtml() {
     const [b, i] = pickSlot, here = bars[b][i];
     return `<h2>Slot ${b ? '⇧' : ''}${(i + 1) % 10}</h2><div class="muted">Choose what goes in it. A spell may sit in more than one slot.</div>
-      <div class="picks">${castable().map((k) => `<button data-do="put" data-v="${k}" style="border-color:${B.spells[k].color}${k === here ? '' : '55'}"><b style="color:${B.spells[k].color}">${B.spells[k].name}</b><br><span class="muted small">${B.schools[B.spells[k].school].name}</span></button>`).join('')}
+      <div class="picks">${castable().filter((k) => B.spells[k].kind !== 'passive').map((k) => `<button data-do="put" data-v="${k}" style="border-color:${B.spells[k].color}${k === here ? '' : '55'}"><b style="color:${B.spells[k].color}">${B.spells[k].name}</b><br><span class="muted small">${B.schools[B.spells[k].school].name}</span></button>`).join('')}
       <button data-do="put" data-v="">Empty</button></div><div style="margin-top:10px"><button data-do="close">Cancel (Esc)</button></div>`;
   }
 
