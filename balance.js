@@ -4,7 +4,7 @@
   const BAL = {
     // The version players quote in a report: the CHANGELOG's heading for it.
     // Shown on the sheet's menu and written into exported saves.
-    version: '1.9',
+    version: '1.10',
 
     // A dungeon level: rooms joined by corridors, on a grid this size. It is
     // also the size of the view: a dungeon with a bigger `level` of its own
@@ -26,8 +26,9 @@
     hero: { hp: 30, mp: 16, mpRegen: 0, mpRest: 0.10, hpRegen: 0.1, melee: 2 },
 
     // Attributes (test 4). A budget, not a roll (Tom, 2026-12-13): every
-    // character has `budget` points to place, at most `max` in one
-    // attribute, and may move them freely between runs (after a death, or
+    // character has `budget` points to place, as many in one attribute as
+    // they like (it was 8 until 2026-12-25; the price of the next point is
+    // the brake), and may move them freely between runs (after a death, or
     // on depth 1 before the first step). Experience is banked across runs
     // and buys extra points: the first costs buy.first, each one after
     // buy.x times the last (15, 22, 34, 51, 76, 114...: x1.5 since test 8, was x5,
@@ -67,7 +68,7 @@
       // gave nothing. With 5 placed and Stalk, 1 / 2 / 4 pieces on 46 now
       // give 52 / 59 / 65%.
       curves: { dodge: { max: 0.5, k: 20 }, speed: { max: 0.5, k: 40 } },
-      budget: 10, max: 8, buy: { first: 15, x: 1.5 }, dodgeCap: 0.75, speedCap: 1.5,
+      budget: 10, buy: { first: 15, x: 1.5 }, dodgeCap: 0.75, speedCap: 1.5,
       order: ['str', 'con', 'int', 'wis', 'dex'],
       names: { str: 'Strength', con: 'Constitution', int: 'Intelligence', wis: 'Wisdom', dex: 'Dexterity' },
       per: {
@@ -378,6 +379,14 @@
         done: 'The throne is empty. The spirits have gone back to being weather.',
         level: { w: 88, h: 56, rooms: [16, 22], roomW: [6, 14], roomH: [4, 9], monsters: 2.5 },
         led: { frostJackal: 'frostAdept', cinderHound: 'flameAdept', sparkBat: 'stormAdept' },
+        // Champions (Tom, 2026-12-26: "One tough mob would take away the AoE
+        // advantage ... with mini-bosses in pillar rooms"): on a floor of
+        // pillared halls, `n` of them, each alone in a hall. One stands for
+        // its own health in ordinary monsters, about ten, and pays what they
+        // would have, so a floor holds and pays what it did; its item is on
+        // top, as an elite's is. A hall holds about 18, so standing for the
+        // whole of it would have been a gift to every school.
+        champions: { k: 'champion', n: 3 },
         // The valley's packs, each with its adept, adepts alone, and the
         // shifting elemental from the door; mirror golems from 50, the
         // drake from 55. The valley's two golems as well: without them the
@@ -550,7 +559,8 @@
       // left no normal items past depth 13), normal the rest. The table
       // agreed (Tom, 2026-12-15) is normal 48, magic 30, rare 20, epic 2,
       // the same at every depth; until epic is built its 2% is normal's.
-      // Unique comes only from bosses and special monsters, off this table.
+      // Artifacts are off this table (`artifacts` below): 1 drop in 50, out
+      // of normal's share.
       // x for rare 3 (was 6) and epic 4 (was 15) (Tom, 2026-12-17: "rares
       // and epics sell for too much ... if gold gets out of control, we may
       // as well make potions free"). Rares are 20% of drops but were 42% of
@@ -575,7 +585,121 @@
         // Constitution) about 9% of the time (4 of 12), so a good one was
         // a few clears apart. Now 11.5 and 6; salvage went 5 -> 2 with it.
         epic: { at1: 0.10, per: 0, x: 4, affixes: [4, 4], roll: [0.5, 1], color: '#b67cff' },
+        // Artifact (Tom, 2026-12-25; "a nod to Angband"): what it is comes
+        // from `artifacts`; affixes and roll here are an epic's. x: worth a
+        // little more than an epic to the merchant, no reason to sell one.
+        artifact: { x: 6, affixes: [4, 4], roll: [0.5, 1], color: '#ff9838' },
         normal: { x: 1, color: '#d8dce6' },
+      },
+      // Artifacts (Tom, 2026-12-25). New things, not bigger numbers: a named
+      // piece has four bonuses that belong together, rolled as an epic's but
+      // `deeper` depths down (+43% on 10, +11% on 45: it fades by itself),
+      // and one thing nothing else gives (`gives`), where an epic has its
+      // signature. The bonuses grow with the depth it is found on, the gift
+      // does not, so there is no "greater" anything: a deeper one of the
+      // same is the upgrade, and a power (the Circlet's) is worth having at
+      // every depth while the piece around it ages.
+      //   chance: of any drop (a boss's rare and forced rarities aside). It
+      //           was 0.01: a whole game, every dungeon once, found 3 with
+      //           half the loot picked up and 6 with all of it (Tom,
+      //           2026-12-25: "only finding a handful"). Now 6 and 11.
+      //   early:  the chance above depth `full`, still the old one: only the
+      //           Apprentice's Ring drops up there, and it is to stay lucky.
+      //   from:   the first depth it drops on; no last one (Tom: "so we don't
+      //           force people to go back to lower dungeons to farm"). Set
+      //           where the gift is worth about 1.5 ordinary bonuses or less:
+      //           +25 health is 1.4 of Constitution's on 10, and nearly
+      //           doubles a hero on 3.
+      //   bases:  what it can be found as, and what the smith can make it
+      //   bare:   a name that takes no "the" (one with 's never does)
+      //   gives:  mod -> value, or [lo, hi] rolled once and kept as a share
+      //           (it.x), so a change here reaches pieces already found
+      // Nothing is counted or kept back: a second one can always drop, lost
+      // or sold or still worn, and any number are worn together, which is
+      // why each is small. No gift switches a monster's trick off, only
+      // softens it; none has a drawback (Tom, 2026-12-24).
+      // All are one share of `chance`, so the deeper you are the more of
+      // them there are, and the less likely a given one.
+      artifacts: {
+        chance: 0.02, early: 0.01, full: 10, deeper: 5,
+        // The bosses' own (`boss` on a piece; Tom, 2026-12-25): never a
+        // common drop. `kill`: the chance a boss's rare is one instead, no
+        // guarantee, since he is there again after a trip up the stairs and
+        // back. `own`: how often it is his; otherwise one of an earlier
+        // boss's (`from` less than his), at this depth, so that a deeper
+        // copy of a shallow one can still be found.
+        kill: 0.10, own: 0.75, patienceMax: 2,
+        pieces: {
+          // Its bonuses are only two, and not deeper: +5 on depth 3 would
+          // double them. Never given for free (Tom: "it should feel like a
+          // very special thing"): about 1 Trial clear in 21, 1 Abyss in 6.
+          // Under the Thrift cap with every other saving.
+          apprentice: { name: "Apprentice's Ring", bases: ['ring'], from: 3, deeper: 0, affixes: ['int', 'con'], gives: { saveAll: 0.10 } },
+          oxHeart: { name: 'Ox Heart', bases: ['amulet'], from: 10, affixes: ['con', 'int', 'str', 'mending'], gives: { hp: [20, 30] } },
+          // A sleeper's notice, one tile nearer; never a boss's, and never
+          // under Stalk's floor.
+          pilgrim: { name: "Pilgrim's Boots", bases: ['boots'], from: 10, affixes: ['dex', 'haste', 'con', 'int'], gives: { quiet: 1 } },
+          // Under lightCap, as all light is. It frees the hand a Lantern held.
+          lamplighter: { name: "Lamplighter's Hood", bases: ['cap'], from: 10, affixes: ['int', 'con', 'clarity', 'elements'], gives: { light: 2 } },
+          quietMind: { name: 'Quiet Mind', bare: true, bases: ['cap'], from: 10, affixes: ['int', 'wis', 'con', 'clarity'], gives: { drainCut: 0.5 } },
+          // All your damage, as a lantern's (rules.js slayOf).
+          gravebane: { name: 'Gravebane', bare: true, bases: ['staff', 'wand', 'dagger', 'maul'], from: 10, affixes: ['int', 'str', 'con', 'haste'], gives: { undeadX: [0.15, 0.25] } },
+          // An Ancient piece: no gift. Four bonuses at random, one of them
+          // (from `on`) x `heavy`. That one is never reforged, so what it
+          // lands on stays luck. Not a resistance: one piece would come
+          // near the cap (resistCap) by itself. Not deeper: it is already
+          // past the epics it was found beside.
+          ancient: { name: 'Ancient', from: 10, deeper: 0, heavy: [1.5, 2], on: ['str', 'con', 'int', 'wis', 'dex', 'haste', 'fiery', 'frozen', 'arcane', 'charged', 'keen'] },
+          stillwater: { name: 'Stillwater Ring', bases: ['ring'], from: 15, affixes: ['int', 'wis', 'con', 'haste'], gives: { mp: [8, 12] } },
+          jack: { name: "Jack's Band", bases: ['ring'], from: 15, affixes: ['str', 'int', 'dex', 'con'], gives: { allStats: 2 } },
+          mender: { name: "Mender's Greaves", bases: ['leggings'], from: 15, affixes: ['con', 'int', 'haste', 'elements'], gives: { hpRegen: [0.2, 0.3] } },
+          // Tiles. Always, through walls, lurkers too: Angband's telepathy.
+          seer: { name: "Seer's Circlet", bases: ['cap'], from: 20, affixes: ['int', 'con', 'wis', 'haste'], gives: { senses: 6 } },
+          // Turns between castings, whatever your schools (rules.js gearCasts).
+          frostguard: { name: 'Frostguard', bare: true, bases: ['leather'], from: 20, affixes: ['con', 'int', 'warmth', 'clarity'], gives: { freeIce: 50 } },
+          giantkiller: { name: 'Giantkiller', bare: true, bases: ['staff', 'wand', 'dagger', 'maul'], from: 20, affixes: ['int', 'str', 'con', 'dex'], gives: { bigX: [0.10, 0.20] } },
+          // Tiles. It wakes what is near, through walls, and they come (rules.js
+          // rouse): Angband's aggravation, which Tom asked about as a way to
+          // farm (2026-12-25): a floor's loot is fixed, so walking less is
+          // more of it an hour. Worn at his wish, not blown like a horn: "I
+          // kind of want to try it out". Never a boss or his escort, nor
+          // through a shut door, as no cry goes through one.
+          bell: { name: 'Dinner Bell', bases: ['amulet'], from: 20, affixes: ['con', 'int', 'str', 'haste'], gives: { rouse: 15 } },
+          // Turns until it can be used again; it is a spell on your bar.
+          shadowstep: { name: 'Shadowstep', bare: true, bases: ['boots'], from: 25, affixes: ['str', 'dex', 'haste', 'int'], gives: { freeLeap: 25 } },
+          trollHeart: { name: 'Troll Heart', bases: ['amulet'], from: 30, affixes: ['con', 'int', 'haste', 'mending'], gives: { hp: [60, 90] } },
+          hearthstone: { name: 'Hearthstone', bases: ['amulet'], from: 35, affixes: ['con', 'int', 'warmth', 'mending'], gives: { chillCut: 0.5 } },
+          // Turns off a burn; one turn of it always stays.
+          coolingBand: { name: 'Cooling Band', bases: ['ring'], from: 35, affixes: ['int', 'con', 'wis', 'salamander'], gives: { burnCut: 1 } },
+          oiledShield: { name: 'Oiled Shield', bases: ['buckler', 'tower', 'mirror'], from: 35, affixes: ['con', 'int', 'str', 'elements'], gives: { rustCut: 0.5 } },
+          // ---- the bosses' own. What each does to you, turned to your use;
+          // none switches it off. Numbers simulated under the real rules
+          // first (ROADMAP, "the bosses' own").
+          // Your first hit on each monster. It was to be the first of a
+          // FIGHT, one hit in fifteen: worth 1-3%. This is 4-20% on a floor,
+          // hence the lower range, and 1-4% on a lone boss.
+          magisterStaff: { boss: 'magister', name: "Magister's Staff", bases: ['staff'], from: 15, affixes: ['int', 'wis', 'con', 'haste'], gives: { firstX: [0.10, 0.20] } },
+          // After a kill, your next hit. Any off-hand, as Gravebane is any
+          // weapon: it is a banner tied to whatever you carry.
+          standard: { boss: 'warlord', name: "Warlord's Standard", bases: ['orb', 'buckler', 'tower', 'mirror', 'book', 'parry', 'lantern'], from: 35, affixes: ['str', 'int', 'con', 'haste'], gives: { killX: [0.15, 0.25] } },
+          // The share of every hit it takes off while you are chilled. The
+          // light armour: mail's mana cost would be a drawback.
+          winterkeep: { boss: 'rimeQueen', name: 'Winterkeep', bare: true, bases: ['leather'], from: 45, affixes: ['con', 'int', 'str', 'warmth'], gives: { chillGuard: 0.25 } },
+          cinderCrown: { boss: 'cinderKing', name: 'Cinder Crown', bases: ['cap'], from: 45, affixes: ['int', 'str', 'con', 'salamander'], gives: { burnX: [0.15, 0.25] } },
+          // Turns between uses. After every cast, a hero of speed 1.2 could
+          // step away from anything of speed 0.75 for ever: 60 casts in the
+          // open and never touched, 10 standing, 32 with plain steps. Once
+          // in 5 turns it is 35. (Tailwind does the same, for its mana.)
+          stormstride: { boss: 'tempest', name: 'Stormstride', bare: true, bases: ['boots'], from: 45, affixes: ['int', 'haste', 'dex', 'con'], gives: { stride: 5 } },
+          // A turn, up to `patienceMax` of them, and in a fight alone:
+          // counted outside one, the best play is to wait at every door.
+          patience: { boss: 'undermaw', name: "Maw's Patience", bases: ['leggings'], from: 50, affixes: ['str', 'int', 'con', 'mending'], gives: { patienceX: 0.25 } },
+          // These two are plain numbers, 1 to 1.4 of an epic's roll at their
+          // first depth (Constitution's is 93 health on 50, Wisdom's 29 mana
+          // on 60).
+          keyRing: { boss: 'keymaster', name: "Keymaster's Ring", bases: ['ring'], from: 50, affixes: ['con', 'int', 'str', 'haste'], gives: { hp: [90, 130] } },
+          eye: { boss: 'maelstrom', name: 'Eye of the Maelstrom', bases: ['amulet'], from: 60, affixes: ['int', 'wis', 'con', 'elements'], gives: { mp: [30, 45] } },
+        },
       },
       // Affixes. Value at depth d: (base + per x (d - 1)) x a roll of 0.75
       // to 1.25 (or the affix's own `roll`), rounded to `step`, never below
@@ -780,7 +904,9 @@
       // signature and its depth. With 4 weapons and 7 off-hands where there
       // were 1 and 2, the kind you want is that much rarer; this keeps a
       // piece already reforged from being junk the day a better kind drops.
-      forge: { salvage: { epic: 2 }, reforge: 3, offers: 3, reshape: 5 },
+      // An Artifact breaks into what an epic does; its bonuses are reforged
+      // as an epic's are, its gift and an Ancient's heavy one never.
+      forge: { salvage: { epic: 2, artifact: 2 }, reforge: 3, offers: 3, reshape: 5 },
       // Epic signatures, one an epic, always for one school (Tom,
       // 2026-12-15). lv: one free mastery point in every spell of the
       // school, on top of the pool; each attribute still stops at 3, so
@@ -806,7 +932,7 @@
         // Damage only: a cold monster is still never chilled or frozen.
         // Capped at `cap` of all gear together (Tom: "full piercing damage
         // would completely take away that part of the game"): two epics
-        // reach it; a unique may carry the whole 50% (see ROADMAP).
+        // reach it; an Artifact may carry the whole 50% (see ROADMAP).
         pierce: { v: 0.25, cap: 0.5 },
       },
       // Rares are named, not described: two words. Epics too, from their
@@ -1968,6 +2094,15 @@
       // school, until another strikes it. The first thing that resists
       // Shadow and arcane, so it has no armour as well.
       mirrorGolem: { name: 'Mirror golem', ch: 'G', color: '#d8e0e8', hp: 289, dmg: 16, speed: 0.5, detect: 4, ai: 'melee', xp: 88, gold: 47, family: 'elemental', living: false, heavy: true, drop: 0.5, mirror: 0.4 },
+      // adapts: each of your turns that a school hits it, it takes `step`
+      // less from that school from then on, to `max`, and forgets `step` of
+      // every other. Shadow goes through it, as it does armour, and wears
+      // the rest down. Fought out before it was built (depth 50, 50% gear):
+      // 10% to 40% leaves every school a win in 16-25 actions to Shadow's
+      // 15; 15% to 60% and Fire, Arcane and Storm never won. Health and hit:
+      // the Undermaw's 900 before the dungeon's x1.35, and four fifths of
+      // his bite. As quick as you, so walking backwards wins nothing.
+      champion: { name: 'Court champion', ch: 'C', color: '#f0d0a0', hp: 667, dmg: 22, speed: 1, detect: 6, ai: 'melee', xp: 0, gold: 0, family: 'elemental', living: false, heavy: true, prize: true, adapts: { step: 0.1, max: 0.4 } },
       // twin: two of the elements. It wears one, resists the other by this
       // much, and changes over with each breath.
       drake: { name: 'Twin drake', ch: 'D', color: '#e0b0ff', hp: 300, dmg: 13, speed: 1, detect: 6, ai: 'melee', xp: 95, gold: 60, family: 'dragon', living: true, heavy: true, drop: 0.6, armour: 0.3, twin: 0.25, breath: { every: 3, range: 4, x: 1.5 } },

@@ -174,7 +174,10 @@
   const budget = () => B.stats.budget + bank.bought;
 
   // What this character can cast now: known, and of a school in use.
-  const castable = () => B.schools.order.filter((c) => schools.includes(c)).flatMap((c) => R.schoolSpells(c)).filter((k) => known.includes(k));
+  const own = () => B.schools.order.filter((c) => schools.includes(c)).flatMap((c) => R.schoolSpells(c)).filter((k) => known.includes(k));
+  // And what a worn Artifact lends (Shadowstep's Shadow Leap), known or not.
+  const lentNow = () => s && (!camp || alive()) ? R.SPELLS.filter((k) => R.lent(s.hero, k)) : [];
+  const castable = () => { const mine = own(); return [...mine, ...lentNow().filter((k) => !mine.includes(k))]; };
   // A school's book of a tier (1, or 2 from the Loremaster): what it
   // teaches, and whether the line knows all of it already.
   const bookOf = (c, tier = 1) => tier === 2 ? B.schools[c].tier2 : { book: B.schools[c].book, spells: B.schools[c].spells };
@@ -195,10 +198,23 @@
     const ok = castable();
     for (const b of bars) for (let i = 0; i < b.length; i++) if (b[i] && !ok.includes(b[i])) b[i] = null;
   }
+  // Gear put on or off: a lent spell comes onto the bar, or leaves it.
+  // Only that one: a spell the player took off the bar stays off.
+  function armLent() {
+    clearBars();
+    for (const k of lentNow()) {
+      if (bars.some((b) => b.includes(k))) continue;
+      const b = bars.find((x) => x.includes(null));
+      if (b) b[b.indexOf(null)] = k;
+      say([{ t: b ? 'good' : 'warn', msg: b ? `${B.spells[k].name} is on your bar, for as long as you wear it.` : `Your bar is full: right-click a slot to put ${B.spells[k].name} on it.` }]);
+    }
+    if (!castable().includes(cur)) cur = castable()[0] || null;
+  }
   const arm = () => {
     clearBars();
     fillBars();
-    if (s) s.hero.spells = castable();
+    // The rules hold a lent spell apart: free, on its own clock.
+    if (s) s.hero.spells = own();
     if (!castable().includes(cur)) cur = castable()[0] || null;
   };
 
@@ -330,6 +346,7 @@
     }
     const D = R.heroD(H); H.hp = D.hp; H.mp = D.mp;
     if (went.length) say([{ t: 'good', msg: `From the chest: ${went.join(', ')}.` }]);
+    armLent();
     camp = false; sheet = false; tip(); save(); draw();
   }
   // Before a new generation's first step (Tom, 2026-12-20): what a new
@@ -351,7 +368,7 @@
     { k: 'foe', when: () => visible().some((m) => m.awake), msg: () => `A monster. ${slotKey(cur)} casts ${cur ? B.spells[cur].name : 'your spell'} at the one in the blue square; Tab moves the square. Walking into a monster swings your staff.` },
     { k: 'sleep', when: () => visible().some((m) => !m.awake), msg: () => 'A "z" is asleep. Its yellow circle is how close it lets you come before it wakes, and a monster that wakes cries out: the sleepers near it wake too.' },
     { k: 'hurt', when: () => s.hero.hp < R.heroD(s.hero).hp / 2, msg: () => 'Below half health. H drinks a healing potion; X rests until healed, once nothing awake can see you. Your @ turns red below a quarter.' },
-    { k: 'mana', when: () => cur && s.hero.mp < R.costOf(mastery, s.hero, cur), msg: () => 'Out of mana for that spell. Mana comes back fast once no awake monster can see you: step out of sight, or rest with X. Your staff costs nothing.' },
+    { k: 'mana', when: () => cur && s.hero.mp < R.castCost(s, cur), msg: () => 'Out of mana for that spell. Mana comes back fast once no awake monster can see you: step out of sight, or rest with X. Your staff costs nothing.' },
     { k: 'gear', when: () => s.hero.bag.length > 0, msg: () => 'Gear in your bag. I opens your sheet and 3 its Items page: click an item to wear it, hover to compare it with what you wear.' },
     { k: 'point', when: () => castable().some((k) => R.freePoints(mastery, k) > 0), msg: () => 'A slot glows: its spell has a mastery point waiting. Hover the slot and spend it on the card, or I then 2 for the Spells page.' },
     { k: 'stairs', when: () => s.stairs.down && s.seen[s.stairs.down[1] * s.w + s.stairs.down[0]], msg: () => 'The > is the way down: stand on it and press Enter. Deeper is harder and richer. Hold Shift with a direction to run.' },
@@ -436,18 +453,26 @@
     // An epic's +1 comes and goes with it: off, its points come back out.
     const lost = R.fitMastery(mastery, s.hero);
     if (lost.length) say([{ t: 'warn', msg: `${lost.join(', ')} ${lost.length > 1 ? 'give' : 'gives'} back the point the gear lent.` }]);
+    armLent();
     itemHover = null; showItemCard(); save(); draw();
   };
   const gearOk = () => s && !s.over && (!camp || alive());
   const equipI = (i) => gearOk() && gearMsg(R.equip(s.hero, i));
   const unequipS = (slot) => gearOk() && gearMsg(R.unequip(s.hero, slot));
   // An heirloom is never dropped or sold by accident: take the mark off first.
-  const heirNo = (it, what) => it && it.heir && (say([{ t: 'warn', msg: `The ${it.name} is an heirloom: take its ★ off before you ${what} it.` }]), draw(), true);
+  const heirNo = (it, what) => it && it.heir && (say([{ t: 'warn', msg: `${R.called(it, true)} is an heirloom: take its ★ off before you ${what} it.` }]), draw(), true);
   function dropI(i) {
     const H = s.hero, it = gearOk() && !camp && H.bag[i];
     if (!it || heirNo(it, 'drop')) return;
     H.bag.splice(i, 1); (s.loot = s.loot || []).push({ x: H.x, y: H.y, item: it });
-    gearMsg(`You drop the ${it.name}.`);
+    gearMsg(`You drop ${R.called(it)}.`);
+  }
+  // Developer only (never on the published page): an Artifact into the bag,
+  // found on the depth you are on, to try without waiting for one to drop.
+  function devArt(k) {
+    if (!DEV || !gearOk() || s.hero.bag.length >= R.bagMax()) return;
+    const d = Math.max(fightDepth(), B.items.artifacts.pieces[k].from), it = R.makeArtifact(Math.random, d, k);
+    s.hero.bag.push(it); gearMsg(`(dev) ${R.called(it, true)}, as found on depth ${d}.`);
   }
   // Drink from a slot or a key: a potion group drinks the tier the pin or
   // the game picks (rules.js pickPotion); anything else, itself.
@@ -468,7 +493,7 @@
     const it = forgeOpen() && s.hero.bag[i], n = R.salvageOf(it);
     if (!n || heirNo(it, 'salvage')) return;
     s.hero.bag.splice(i, 1); ingots += n;
-    gearMsg(`The smith breaks the ${it.name} down: ${n} ingot${n > 1 ? 's' : ''} (${ingots} kept).`);
+    gearMsg(`The smith breaks ${R.called(it)} down: ${n} ingot${n > 1 ? 's' : ''} (${ingots} kept).`);
   }
   // Reforge (2026-12-17): pay for a try, then take one of its offers or
   // keep the old affix. A worn piece goes through withMax, so losing
@@ -478,14 +503,14 @@
     if (!forgeOpen() || !R.canReforge(it, a)) return;
     if (ingots < cost) { say([{ t: 'warn', msg: `A reforge takes ${cost} ingots; you have ${ingots}.` }]); draw(); return; }
     ingots -= cost; R.startReforge(Math.random, it, a);
-    gearMsg(`The smith reworks the ${affixLine(a, it.affixes.find((x) => x.a === a).v)} on the ${it.name} (${cost} ingots, ${ingots} kept). Pick what it becomes.`);
+    gearMsg(`The smith reworks the ${affixLine(a, it.affixes.find((x) => x.a === a).v)} on ${R.called(it)} (${cost} ingots, ${ingots} kept). Pick what it becomes.`);
   }
   function takeReforgeI(v) {
     const [ref, n] = v.split('|'), { it, where } = itemOf(ref);
     if (!forgeOpen() || !it || !it.reforge) return;
     const o = it.reforge.offers[+n];
     if (where === 'worn') R.withMax(s.hero, () => R.takeReforge(it, +n)); else R.takeReforge(it, +n);
-    gearMsg(o ? `The ${it.name} now has ${affixLine(o.a, o.v)}.` : `The ${it.name} keeps what it had.`);
+    gearMsg(o ? `${R.called(it, true)} now has ${affixLine(o.a, o.v)}.` : `${R.called(it, true)} keeps what it had.`);
   }
   // Reshape (2026-12-24): a weapon or off-hand made into another kind. A
   // worn orb becoming a shield takes its mana with it: withMax.
@@ -493,10 +518,10 @@
     const [ref, base] = v.split('|'), { it, where } = itemOf(ref), cost = B.items.forge.reshape;
     if (!forgeOpen() || !R.canReshape(it, base)) return;
     if (ingots < cost) { say([{ t: 'warn', msg: `Reshaping takes ${cost} ingots; you have ${ingots}.` }]); draw(); return; }
-    const was = it.name;
+    const was = R.called(it);
     ingots -= cost;
     if (where === 'worn') R.withMax(s.hero, () => R.reshape(it, base)); else R.reshape(it, base);
-    gearMsg(`The smith makes the ${was} into a ${B.items.bases[base].name.toLowerCase()}, the ${it.name}: everything else on it stays (${cost} ingots, ${ingots} kept).`);
+    gearMsg(`The smith makes ${was} into a ${B.items.bases[base].name.toLowerCase()}${R.called(it) === was ? "" : `, ${R.called(it)}`}: everything else on it stays (${cost} ingots, ${ingots} kept).`);
   }
   // Mark or unmark an heirloom (★): any item, any time, within the places.
   // In the chest (camp only), unmarking makes it ordinary gear that goes
@@ -507,14 +532,14 @@
     if (it.heir) {
       it.heir = false;
       if (where === 'chest') it.take = true;
-      say([{ t: 'muted', msg: `The ${it.name} is no longer an heirloom${where === 'chest' ? ': it goes down with the next hero, as ordinary gear' : ''}.` }]);
+      say([{ t: 'muted', msg: `${R.called(it, true)} is no longer an heirloom${where === 'chest' ? ': it goes down with the next hero, as ordinary gear' : ''}.` }]);
     } else if (!quests.conquer) {
       say([{ t: 'warn', msg: 'Heirlooms open to your line once the dungeon is conquered: go through the portal at the bottom (Quests).' }]);
     } else if (marked() >= allowance()) {
       say([{ t: 'warn', msg: `${allowance() === 1 ? 'Your one heirloom place is' : `All ${allowance()} heirloom places are`} taken. Free one (take a ★ off) or buy another with experience on the Items page.` }]);
     } else {
       it.heir = true;
-      say([{ t: 'r-rare', msg: `The ${it.name} is an heirloom: when ${life.name}'s life ends it goes to the chest, not the grave. ${marked()} of ${allowance()} places.` }]);
+      say([{ t: 'r-rare', msg: `${R.called(it, true)} is an heirloom: when ${life.name}'s life ends it goes to the chest, not the grave. ${marked()} of ${allowance()} places.` }]);
     }
     itemHover = null; showItemCard(); save(); draw();
   }
@@ -585,7 +610,7 @@
     const notes = [];
     if (home.length) notes.push({ t: 'r-rare', msg: `To the chest: ${home.map((it) => it.name).join(', ')}.` });
     if (had) notes.push({ t: 'muted', msg: `${had.owner}'s pack is lost for good.` });
-    if (pack) notes.push({ t: 'warn', msg: `${life.name}'s pack waits in the ${DG(pack.dungeon).name} on depth ${pack.depth}${pack.item ? `: the ${pack.item.name}` : ''}${pack.gold ? `${pack.item ? ' and' : ':'} ${pack.gold} gold` : ''}, guarded by ${pack.killer ? `the ${B.monsters[pack.killer].name.toLowerCase()}'s kind` : 'what lives there'}.` });
+    if (pack) notes.push({ t: 'warn', msg: `${life.name}'s pack waits in the ${DG(pack.dungeon).name} on depth ${pack.depth}${pack.item ? `: ${R.called(pack.item)}` : ''}${pack.gold ? `${pack.item ? ' and' : ':'} ${pack.gold} gold` : ''}, guarded by ${pack.killer ? `the ${B.monsters[pack.killer].name.toLowerCase()}'s kind` : 'what lives there'}.` });
     life = newLife(life.gen + 1);
     const words = R.SPELLS.filter((k) => passed[k].gained >= 1)
       .map((k) => `${B.spells[k].name} +${Math.floor(passed[k].gained)} hits this life, ${Math.floor(passed[k].passed)} passed down`);
@@ -597,7 +622,7 @@
     // taking one back only at camp.
     if ((d < 0 && !canEdit()) || B.stats.order.indexOf(k) < 0 || !Object.keys(B.stats.per[k]).length) return;
     const v = stats[k] + d;
-    if (v < 0 || v > B.stats.max || (d > 0 && R.placed(stats) >= budget())) return;
+    if (v < 0 || (d > 0 && R.placed(stats) >= budget())) return;
     const was = R.derived(stats);
     stats[k] = v;
     if (gearOk()) {
@@ -954,6 +979,7 @@
       case 'reforge': reforgeI(v); break;
       case 'retake': takeReforgeI(v); break;
       case 'reshape': reshapeI(v); break;
+      case 'devArt': devArt(v); break;
       case 'book': { const [c, t] = v.split(':'); buyBook(c, +t || 1); break; }
       case 'quaff': quaff(v); break;
       case 'slot': { const [bi, i] = v.split(':').map(Number); useSlot(bi, i); break; }
@@ -1298,6 +1324,9 @@
       // An elite: a gold ring outside the state ring. Iced by a shaman: a
       // square of ice round it while the ward holds.
       if (m.elite) { cx.strokeStyle = B.elites.color; cx.lineWidth = 2; cx.beginPath(); cx.arc(C(m.x), C(m.y), T * 0.56, 0, 7); cx.stroke(); cx.lineWidth = 1; }
+      // A champion: ringed as an elite is, in its own colour, then in that of
+      // the school it knows best.
+      if (t.adapts) { const [c, v] = Object.entries(m.learnt || {}).sort((a, b) => b[1] - a[1])[0] || [], known = v > 0; cx.strokeStyle = known ? B.schools[c].color : t.color; cx.lineWidth = known ? 2 + 4 * v : 2; cx.beginPath(); cx.arc(C(m.x), C(m.y), T * 0.56, 0, 7); cx.stroke(); cx.lineWidth = 1; }
       if (m.ward > 0) { cx.strokeStyle = 'rgba(190,235,255,.8)'; cx.strokeRect(m.x * T + 2.5, m.y * T + 2.5, T - 5, T - 5); }
       if (m.frozen > 0) { cx.fillStyle = 'rgba(224,248,255,.18)'; cx.fill(); }
       // Maelstrom, spent: a green ring, now is the time.
@@ -1483,7 +1512,7 @@
       !('cost' in S.grow) && S.cost ? `${R.costOf(mastery, s.hero, k)} mana` : null, S.splash && !('splash' in S.grow) ? splashShape(S.splash) : null, S.trial ? 'trial' : null].filter(Boolean).join(' · ');
     const learns = R.isUtility(k) ? `<div class="muted">Learns from every hit your other ${B.schools[S.school].name.toLowerCase()} ${B.schools[S.school].martial ? 'skills' : 'spells'} land, never from its own casts.</div>` : '';
     return `<div class="card" style="border-color:${S.color}55"><h3 style="color:${S.color}">${S.name} <span class="muted small">${B.schools[S.school].name}${fixed ? ' · ' + fixed : ''}</span></h3>
-      ${rows}<div class="muted">${NOTE[k] || ''}</div>${learns}
+      ${rows}<div class="muted">${NOTE[k] || ''}</div>${learns}${R.lent(s.hero, k) ? `<div class="t-r-artifact">${own().includes(k) ? `Free every ${R.kit(s.hero).freeLeap} turns while you wear Shadowstep.` : `Lent by Shadowstep: free, every ${R.kit(s.hero).freeLeap} turns. It learns nothing until you take up ${B.schools[S.school].name}.`}</div>` : ''}
       <div class="muted small" style="margin-top:4px">${Math.floor(m.hits)} hits · ${got} of ${B.mastery.pool} points${m.plus ? ` <span class="t-r-epic">+${m.plus} from gear</span>` : ''}${next ? ` · next at ${next}` : ' · pool full'}${free > 0 ? ` · <b class="t-good">${free} to place</b>` : ''}${m.born >= 1 ? ` · ${Math.floor(m.born)} inherited` : ''}</div></div>`;
   }
 
@@ -1502,6 +1531,9 @@
     // What the hands are waiting to do. The shield counts, so it can say.
     if (!camp && K.reflect) { const n = Math.max(1, Math.ceil((1 - (H.mirror || 0)) / K.reflect - 1e-9)); on.push(`<div style="color:#dfe8f4">Mirror shield: ${n === 1 ? '<b>throws the next shot back</b>' : `throws a shot back in <b>${n}</b>`}</div>`); }
     if (!camp && K.riposteX && H.riposte) on.push(`<div style="color:#f0d890">Riposte ready: <b>+${pct(K.riposteX)}</b> on your next weapon hit</div>`);
+    if (!camp && H.rally && K.killX) on.push(`<div style="color:${B.items.rarity.artifact.color}">Warlord's Standard: <b>+${pct(K.killX)}</b> on your next hit</div>`);
+    if (!camp && H.still && K.patienceX) on.push(`<div style="color:${B.items.rarity.artifact.color}">Maw's Patience: <b>+${pct(K.patienceX * H.still)}</b> on your next hit</div>`);
+    if (!camp && K.stride) on.push(`<div style="color:${B.items.rarity.artifact.color}">Stormstride: ${H.cool && H.cool.stride > 0 ? `ready in <b>${Math.ceil(H.cool.stride)}</b>` : `a half-turn step ${H.afterCast ? '<b>now</b>' : 'after your next cast'}`}</div>`);
     if (bf.sense) on.push(`<div style="color:${B.spells.sense.color}">Sensing ${bf.sense.radius} · <b>${bf.sense.left}</b></div>`);
     if (bf.light) on.push(`<div style="color:${B.spells.ember.color}">Ember light +${bf.light.plus} · <b>${bf.light.left}</b></div>`);
     if (bf.stalk) on.push(`<div style="color:${B.spells.stalk.color}">Stalking: notice −${bf.stalk.cut}, dodge +${Math.round(bf.stalk.dodge * 100)}% · <b>${bf.stalk.left}</b></div>`);
@@ -1512,7 +1544,7 @@
     if (bf.ice2) on.push(`<div style="color:${B.spells.ice2.color}">Ice armor 2: +${bf.ice2.armour} armour, frost aura ${bf.ice2.radius} · <b>${bf.ice2.left}</b></div>`);
     if (bf.heart) on.push(`<div style="color:${B.spells.fireHeart.color}">Fire heart: fire −${Math.round(bf.heart.save * 100)}% mana, +${Math.round((bf.heart.hot || 0) * 100)}% damage · <b>${bf.heart.left}</b></div>`);
     if (bf.aura) on.push(`<div style="color:${B.spells.aura.color}">Mana aura: spells +${Math.round((bf.aura.x - 1) * 1000) / 10}%, ${Math.round(bf.aura.reserve * 100)}% held · <b>${bf.aura.left}</b></div>`);
-    if (bf.chill) on.push(`<div style="color:${B.monsters.frostJackal.color}">Chilled: half speed · <b>${bf.chill.left}</b></div>`);
+    if (bf.chill) on.push(`<div style="color:${B.monsters.frostJackal.color}">Chilled: half speed${K.chillGuard ? `, hits on you −${pct(K.chillGuard)}` : ''} · <b>${bf.chill.left}</b></div>`);
     if (bf.kindled) on.push(`<div style="color:${B.spells.flame.color}">Kindled: the fire in a hit does ${Math.round(bf.kindled.x * 100)}% more · <b>${bf.kindled.left}</b></div>`);
     if (!camp && !s.over) {
       const king = s.mons.find((m) => R.MT(m).casts && m.awake), n = (x) => Math.max(1, Math.ceil(x - 1e-9)), warn = (t, x) => on.push(`<div style="color:#ff8a70">${t} · <b>${n(x)}</b></div>`);
@@ -1522,7 +1554,7 @@
       if (king && king.act && king.wears === 'fire') warn('Ignite: get out of its sight', 5 - king.act);
       if (king && king.slack > 0) on.push(`<div style="color:#70f090">The Maelstrom is spent: x${R.MT(king).casts.open} damage · <b>${n(king.slack)}</b></div>`);
     }
-    if (H.burn && !camp) on.push(`<div style="color:${B.spells.fireball.color}">Burning: ${H.burn.per} a turn · <b>${H.burn.left}</b></div>`);
+    if (H.burn && !camp) on.push(`<div style="color:${B.spells.fireball.color}">Burning: ${H.burn.per} a turn${K.burnX ? `, your damage +${pct(K.burnX)}` : ''} · <b>${H.burn.left}</b></div>`);
     if (H.rust && !camp) on.push(`<div style="color:${B.monsters.rustMite.color}">Rusted: ${Math.round(H.rust * 100)}% of your armour gone, back once nothing is after you</div>`);
     if (s.under && s.under.length && !camp) on.push(`<div style="color:#ff8a70">${s.under.some((m) => m.mark) ? 'The ground is cracking: be elsewhere' : 'Something is under the floor'} · <b>${Math.max(1, Math.ceil(Math.min(...s.under.map((m) => m.under)) - 1e-9))}</b></div>`);
     $('buffs').view = on.join('');
@@ -1567,10 +1599,13 @@
     for (const b of [0, 1]) {
       $('bar' + b).view = bars[b].map((k, i) => {
         const ok = k && castable().includes(k), S = k && B.spells[k], free = ok && R.freePoints(mastery, k) > 0;
+        // A lent spell counts down to its next use; one you know as well can
+        // still be paid for meanwhile.
+        const wait = ok && !camp && R.lent(H, k) && !R.freeCast(H, k) ? Math.ceil(H.cool[k]) : 0;
         const keyName = `${b ? '⇧' : ''}${(i + 1) % 10}`;
-        return `<button data-do="slot" data-v="${b}:${i}" class="slot${k === cur && ok ? ' cur' : ''}${free ? ' glow' : ''}" style="${S ? `--c:${S.color};` : ''}${k && !ok ? 'opacity:.4' : ''}">
+        return `<button data-do="slot" data-v="${b}:${i}" class="slot${k === cur && ok ? ' cur' : ''}${free ? ' glow' : ''}" style="${S ? `--c:${S.color};` : ''}${k && (!ok || (wait && !own().includes(k))) ? 'opacity:.4' : ''}">
           <span class="key">${keyName}</span><span class="nm">${S ? S.name.replace(/ 1$/, '') : ''}</span>
-          ${S ? `<span class="prog"><span style="width:${100 * towardNext(k)}%"></span></span>` : ''}</button>`;
+          ${wait ? `<span class="cd">${wait}</span>` : ''}${S ? `<span class="prog"><span style="width:${100 * towardNext(k)}%"></span></span>` : ''}</button>`;
       }).join('');
     }
     // One slot a potion group (all the healing tiers): the count is the
@@ -1672,6 +1707,7 @@
     const El = (c) => `<b style="color:${B.schools[c].color}">${B.schools[c].name.toLowerCase()}</b>`, types = B.elements.types;
     const changes = t.shifts && m.awake ? ` Turns to ${El(types[(types.indexOf(m.wears) + 1) % 3])} after ${m.shiftT == null ? t.shifts.every : m.shiftT} more of its actions.`
       : t.mirror && m.mirror ? ` <span style="color:${t.color}">Mirrors ${m.mirror === 'staff' ? 'your staff' : `<b style="color:${B.schools[m.mirror].color}">${B.schools[m.mirror].name.toLowerCase()}</b>`}: ${Math.round(t.mirror * 100)}% less from it, until something else hits it.</span>`
+      : t.adapts && Object.values(m.learnt || {}).some((v) => v > 0) ? ` Has learned ${Object.entries(m.learnt).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([c, v]) => `${El(c)} ${Math.round(v * 100)}%`).join(', ')}.`
       : t.casts && m.slack > 0 ? ` <span style="color:#70f090">Spent: x${t.casts.open} damage from everything.</span>` : '';
     const leapIn = changes || (t.dives && m.awake && m.upT > 0 ? ` <span style="color:${t.color}">Goes under in ${Math.max(1, Math.ceil(m.upT - 1e-9))}.</span>` : t.leap && m.awake ? ` <span style="color:${t.color}">${m.leapT > 1 ? `Leaps again in ${m.leapT} of its actions.` : 'Ready to leap.'}</span>` : '');
     if (m.guard) tags.unshift(`guards ${m.guard}'s pack: half again as hardy, twice the experience`);
@@ -1682,7 +1718,7 @@
     const short = [m.elite ? `<b style="color:${B.elites.color}">elite</b>` : null, t.element ? col(t.element) : null, R.armourOf(m) ? `armour ${Math.round(R.armourOf(m) * 100)}%` : null].filter(Boolean).join(' · ');
     if (compact) return `<div class="row small"><b style="color:#8fa8ff">${t.name}</b><span>${m.hp} / ${m.max}</span></div>${bar(m.hp, m.max, '#e05a4a')}<div class="small">${short ? short + ' · ' : ''}${states}${leapIn}</div>`;
     return `<h3>${t.name} <span class="muted small">${kind}</span></h3>${bar(m.hp, m.max, '#e05a4a')}<div class="row"><span>Health</span><span>${m.hp} / ${m.max}</span></div>
-      <div class="muted">Hits for ${m.dmg}${t.ai === 'ranged' ? `, from up to ${t.range} tiles` : ''}. ${GUIDE.pace(t)} Notices you within ${!m.awake && R.noticeOf(m, H) !== t.detect ? `${R.noticeOf(m, H)} (${m.hazed ? 'lost you in the mist' : 'you are stalking'}; ${t.detect} otherwise)` : t.detect}.${castable().includes('exploit') && R.weaknesses(m).length ? ` <span style="color:${B.spells.exploit.color}">Weak: ${R.weaknesses(m).join(', ')}.</span>` : ''} Worth ${m.xp} experience.</div>
+      <div class="muted">Hits for ${m.dmg}${t.ai === 'ranged' ? `, from up to ${t.range} tiles` : ''}. ${GUIDE.pace(t)} Notices you within ${!m.awake && R.noticeOf(m, H) !== t.detect ? `${R.noticeOf(m, H)} (${m.hazed ? 'lost you in the mist' : H.buffs && H.buffs.stalk ? 'you are stalking' : 'your step is quiet'}; ${t.detect} otherwise)` : t.detect}.${castable().includes('exploit') && R.weaknesses(m).length ? ` <span style="color:${B.spells.exploit.color}">Weak: ${R.weaknesses(m).join(', ')}.</span>` : ''} Worth ${m.xp} experience.</div>
       ${tags.length ? `<div class="small">${tags.map((x) => x[0].toUpperCase() + x.slice(1)).join('. ')}.</div>` : ''}
       <div>${states}${leapIn}</div>`;
   }
@@ -1700,8 +1736,29 @@
     riposteX: (v) => `+${pct(v)} on your next weapon hit after dodging a melee blow`,
     lampX: (v) => `+${pct(v)} damage to foes in your light`,
   };
+  // What only an Artifact does (balance.js artifacts' `gives`). Said whole:
+  // a piece has it or not, so a comparison says so and never "+1 of it".
+  const POWERS = {
+    quiet: (v) => `Sleeping monsters notice you ${v} tile${v === 1 ? '' : 's'} later (never a boss)`,
+    drainCut: (v) => `Monsters drain ${pct(v)} less of your mana`,
+    undeadX: (v) => `+${pct(v)} damage to the undead`,
+    bigX: (v) => `+${pct(v)} damage to heavy monsters and bosses`,
+    senses: (v) => `You always sense monsters within ${v} tiles, unseen ones too`,
+    freeIce: (v) => `Casts Ice Armor 1 on you every ${v} turns, free`,
+    freeLeap: (v) => `Lends you Shadow Leap, free, every ${v} turns`,
+    chillCut: (v) => `Chills on you last ${v === 0.5 ? 'half as long' : `${pct(v)} less`}`,
+    burnCut: (v) => `Burns on you end ${v} turn${v === 1 ? '' : 's'} sooner`,
+    rouse: (v) => `Wakes everything within ${v} tiles, through walls, and they come for you (never a boss, nor behind a shut door)`,
+    firstX: (v) => `+${pct(v)} on your first hit on each monster`,
+    killX: (v) => `+${pct(v)} on your next hit after a kill`,
+    chillGuard: (v) => `${pct(v)} less damage from every hit while you are chilled`,
+    burnX: (v) => `+${pct(v)} damage while you are burning`,
+    stride: (v) => `Your first step after a spell or skill takes half a turn, once every ${v} turns`,
+    patienceX: (v) => `In a fight, each turn you neither move nor attack: +${pct(v)} on your next hit, up to ${pct(v * B.items.artifacts.patienceMax)}`,
+    rustCut: (v) => `Rust eats ${v === 0.5 ? 'half as much' : `${pct(v)} less`} of your armour`,
+  };
   const MOD = [
-    ['armour', (v) => `Armour ${v}`], ['flat', (v) => `Blocks ${v} of every hit`], ['melee', (v) => `Weapon +${v} damage`], ['mp', (v) => `+${v} mana`],
+    ['armour', (v) => `Armour ${v}`], ['flat', (v) => `Blocks ${v} of every hit`], ['melee', (v) => `Weapon +${v} damage`], ['hp', (v) => `+${v} health`], ['mp', (v) => `+${v} mana`], ['allStats', (v) => `+${v} to every attribute`],
     // What a kind of weapon or off-hand does (balance.js bases' `gift`).
     ...Object.entries(GIFTS),
     // Wisdom says its mana: it is all Wisdom does, and beside an orb's
@@ -1720,6 +1777,7 @@
     ['resAll', (v) => `Fire, cold and storm resistance ${pct(v)}`],
     ['hpRegen', (v) => `+${per(v)} health a turn`], ['mpRegen', (v) => `+${per(v)} mana a turn, in a fight too`], ['light', (v) => `Light +${v}`],
     ['spellCost', (v) => `Spells +${v} mana`], ['noDodge', () => 'No dodge while worn'],
+    ...Object.entries(POWERS),
   ];
   const SIGK = /(Lv|Thrift|Drain|Pierce)$/;
   // An affix by what it gives, without a number: the forge's lists.
@@ -1751,6 +1809,7 @@
     if (!K.armour && !K.flat) return `<b>No armour</b>: every hit lands in full.${resLine}`;
     return `<b>Armour ${K.armour}</b>: cuts <b>${cutPct(K.armour)}%</b> of a hit on depth ${d}${K.flat ? `, then ${K.flat} off` : ''}. <span class="muted">The deeper the fight, the less a point of armour does; gear found deeper has more.</span>${resLine}`;
   }
+  const devArts = () => !DEV ? '' : `<h3 style="margin-top:12px">Developer: put an Artifact in the bag</h3><div class="tools" style="flex-wrap:wrap">${Object.entries(B.items.artifacts.pieces).map(([k, P]) => `<button data-do="devArt" data-v="${k}" style="border-style:dashed" title="Developer only: not in the published game. From depth ${P.from}.">${P.name}</button>`).join('')}</div>`;
   // The hero as the pages should count them: the placed points as they stand
   // (at camp the hero's own copy is the last dive's until the next one
   // starts; found 2026-12-17: placing 8 Dexterity at camp left Totals at
@@ -1771,7 +1830,7 @@
     const might = R.boonOf(H, 'might') ? ` · x${per(1 + boon.might.x)} Might` : '', bf = H.buffs || {};
     const held = Math.round(D.mp - hx.mp - at('wis', 'mp') - (K.mp || 0));
     const out = [
-      row('Health', Math.round(D.hp), sum([['base', hx.hp], ['Constitution', at('con', 'hp')]])),
+      row('Health', Math.round(D.hp), sum([['base', hx.hp], ['Constitution', at('con', 'hp')], ['gear', K.hp]])),
       row('Health regen', per(D.hpRegen), `a turn: ${sum([['base', hx.hpRegen], ['Constitution', at('con', 'hpRegen')], ['gear', K.hpRegen]])}`),
       row('Mana', Math.round(D.mp), sum([['base', hx.mp], ['Wisdom', at('wis', 'mp')], ['gear', K.mp], [`held by ${[bf.aura && 'Mana Aura', bf.bridge && 'Whetted Mind'].filter(Boolean).join(' and ')}`, held]])),
       row('Mana regen', per(D.mpRegen), `a turn in a fight${K.mpRegen ? ', from gear' : ''} · ${per(D.mpRegen + hx.mpRest * D.mp)} out of one`),
@@ -1796,6 +1855,7 @@
       if (K[c + 'Lv']) also.push(`+${K[c + 'Lv']} to ${B.schools[c].name} skills`);
       if (K[c + 'Pierce']) also.push(`${B.schools[c].name} skills ignore ${pct(K[c + 'Pierce'])} more armour`);
     }
+    for (const k of Object.keys(POWERS)) if (K[k]) also.push(POWERS[k](K[k]));
     if (K.spellCost) also.push(`heavy armour adds ${K.spellCost} mana to every spell`);
     if (also.length) out.push(`<div class="tot"><span>Also</span><span class="muted" style="grid-column:2 / -1">${also.join(' · ')}</span></div>`);
     return out.join('');
@@ -1827,7 +1887,12 @@
   }
   function itemCardHtml(it, compare) {
     const col = B.items.rarity[it.rarity].color, b = B.items.bases[it.base];
-    const lines = MOD.filter(([k]) => it.mods[k]).map(([k, f]) => `<div class="${WORSE[k] ? 't-bad' : SIGK.test(k) ? 't-r-epic' : GIFTS[k] ? 't-good' : ''}">${f(it.mods[k])}</div>`).join('');
+    // An Artifact's gift last, in its colour, apart from a bonus of the same
+    // kind; an Ancient's heavy bonus in it too, where it stands.
+    const gift = R.givesOf(it), heavy = (it.affixes || []).filter((x) => x.heavy).map((x) => B.items.affixes[x.a].mod);
+    const lines = MOD.map(([k, f]) => [k, f, +((it.mods[k] || 0) - (gift[k] || 0)).toFixed(2)]).filter(([, , v]) => v)
+      .map(([k, f, v]) => `<div class="${WORSE[k] ? 't-bad' : heavy.includes(k) ? 't-r-artifact' : SIGK.test(k) ? 't-r-epic' : GIFTS[k] ? 't-good' : ''}">${f(v)}</div>`).join('')
+      + MOD.filter(([k]) => gift[k]).map(([k, f]) => `<div class="t-r-artifact" style="margin-top:3px">${f(gift[k])}</div>`).join('');
     let cmp = '';
     if (compare) {
       const old = s.hero.gear[slotFor(it)], om = (old && old.mods) || {};
@@ -1835,6 +1900,7 @@
         if (k === 'noDodge') return !!it.mods[k] === !!om[k] ? null : it.mods[k] ? '<div class="t-bad">loses your dodge</div>' : '<div class="t-good">gives back your dodge</div>';
         const d = +((it.mods[k] || 0) - (om[k] || 0)).toFixed(2);
         if (!d) return null;
+        if (POWERS[k]) return `<div class="${d > 0 ? 't-good' : 't-bad'}">${d > 0 ? 'gains' : 'loses'}: ${f(Math.abs(d))}</div>`;
         const good = WORSE[k] ? d < 0 : d > 0;
         // "+2 Wisdom" or "−2 Wisdom", "Armour +3" or "Armour −3".
         const txt = f(Math.abs(d)), sign = d > 0 ? '+' : '−';
@@ -1926,7 +1992,7 @@
     const bagList = shown(H.bag), hidden = H.bag.length - bagList.length;
     const bag = bagList.map(([it, i]) => cell(it, `bag:${i}`, 'equip', i)).join('') + (itemFilter === 'all' ? empty(R.bagMax() - H.bag.length) : '');
     return `${heirRow}${tools}<div class="itemcols"><div><h3>Worn</h3><div class="small" style="margin-bottom:6px">${armourText(R.kit(H))}</div><div class="gear worn">${worn}</div></div>
-      <div><h3>Bag · ${H.bag.length} of ${R.bagMax()} <span class="muted hint">· click to wear, ${camp ? '' : 'right-click to drop, '}hover to compare${hidden ? ` · ${hidden} hidden by the filter` : ''}</span></h3><div class="gear bag">${bag}</div>${chestHtml}</div></div>`;
+      <div><h3>Bag · ${H.bag.length} of ${R.bagMax()} <span class="muted hint">· click to wear, ${camp ? '' : 'right-click to drop, '}hover to compare${hidden ? ` · ${hidden} hidden by the filter` : ''}</span></h3><div class="gear bag">${bag}</div>${chestHtml}${devArts()}</div></div>`;
   }
   function questsPage() {
     const T1 = DG('trial'), q = [{ done: !!quests.conquer, name: `Conquer the ${T1.name}`, what: `Find the lost merchant on depth ${T1.bottom}, its bottom, and go through the portal he opens.`,
@@ -1935,7 +2001,7 @@
     for (const d of B.dungeons.order.filter((x) => x !== 'trial' && dungeonOpen(x) && DG(x).boss)) {
       const D = DG(d), bossT = B.monsters[D.boss.k], S = D.prize && B.schools[D.prize];
       for (const [dp, who] of Object.entries(D.captives || {})) if (who === 'smith') q.push({ done: rescued('smith'), name: 'Free the Blacksmith', what: `The ${D.name} hold him on depth ${dp}, forging their blades. Reach him.`,
-        reward: `Five more heirloom places, bought with experience (${B.items.heirloom.smith.join(', ')}), and his forge in town: reforge the affixes of a rare or an epic, make a weapon or off-hand into another kind, and break epics into the ingots it takes.` });
+        reward: `Five more heirloom places, bought with experience (${B.items.heirloom.smith.join(', ')}), and his forge in town: reforge the affixes of a rare, an epic or an Artifact, make a weapon or off-hand into another kind, and break epics into the ingots it takes.` });
       else if (who === 'alchemist') q.push({ done: rescued('alchemist'), name: 'Free the alchemist', what: `Held in a den on depth ${dp} of the ${D.name}, with its guards asleep all round. There is a door on either side.`,
         reward: `Potions in town that raise your fire, cold or storm resistance by ${Math.round(B.shop.wardFire.resist * 100)}% for as long as you stay on a floor.` });
       else if (who === 'miner') q.push({ done: rescued('miner'), name: 'Find the lost miner', what: `The smith knew a crew who never came up from the ${D.name}. One of them left a light on depth ${dp}.`,
@@ -2048,10 +2114,10 @@
     // the row says how many are gear's (Tom, 2026-12-25: "Int 8 (+80
     // gear)"). Counting the placed alone, a hero with 88 read "x1.64".
     const worn = R.kit(me()), lent = (k) => worn[k] || 0;
-    const pre = (k, d) => { const v = stats[k] + d; return v < 0 || v > B.stats.max ? '' : does[k](v + lent(k)); };
+    const pre = (k, d) => { const v = stats[k] + d; return v < 0 ? '' : does[k](v + lent(k)); };
     const sb = (k, d, ok, label) => `<button data-do="stat" data-v="${k}" data-d="${d}" data-pre="${pre(k, d)}" ${ok ? '' : 'aria-disabled="true"'} class="pm${ok ? '' : ' off'}">${label}</button>`;
     const attrs = B.stats.order.map((k) => `<div class="row"><span class="lbl">${B.stats.names[k]}</span>
-      <span>${sb(k, -1, open && stats[k] > 0, '−')}<b class="num">${stats[k]}</b>${sb(k, 1, left > 0 && stats[k] < B.stats.max, '+')}<span class="lent">${lent(k) ? `(+${lent(k)} gear)` : ''}</span></span>
+      <span>${sb(k, -1, open && stats[k] > 0, '−')}<b class="num">${stats[k]}</b>${sb(k, 1, left > 0, '+')}<span class="lent">${lent(k) ? `(+${lent(k)} gear)` : ''}</span></span>
       <span class="muted" style="text-align:right" data-pv>${does[k](stats[k] + lent(k))}</span></div>`).join('');
     const SC = B.schools, owned = SC.order.filter((c) => R.schoolSpells(c).some((k) => known.includes(k)));
     const schoolRows = SC.order.map((c) => {
@@ -2154,20 +2220,20 @@
     // Reshape rows: each other kind its slot has, by what it would do on
     // this piece (its depth decides). Armour is the tower shield's gift and
     // the buckler's own, so the line is every number the base itself has.
-    const rs = B.items.forge.reshape, does = (it, base) => { const m = R.itemMods({ ...it, base, affixes: [], sig: null, glow: 0 }); return MOD.filter(([k]) => m[k] && k !== 'melee').map(([k, f]) => f(m[k])).join(', '); };
+    const rs = B.items.forge.reshape, does = (it, base) => { const m = R.itemMods({ ...it, base, affixes: [], sig: null, glow: 0, art: null }); return MOD.filter(([k]) => m[k] && k !== 'melee').map(([k, f]) => f(m[k])).join(', '); };
     const shapeRows = all.filter(([, it]) => R.shapesOf(it).length).map(([ref, it, where]) =>
       `<div class="row"><span data-item="${ref}" class="shopitem" style="color:${col(it)}">${it.heir ? '★ ' : ''}${it.name}</span><span class="muted small">${B.items.bases[it.base].name.toLowerCase()} · ${where} · depth ${it.depth}</span></div>
        <div class="small" style="margin:2px 0 6px 12px">${it.reforge ? '<span class="muted">Settle its reforge first.</span>' : R.shapesOf(it).map((k) => `<button data-do="reshape" data-v="${ref}|${k}" ${ingots >= rs ? '' : 'disabled'}><b>${B.items.bases[k].name}</b>: ${does(it, k)}</button>`).join(' ')}</div>`).join('');
     return `<h3 style="color:#ffb060">The smith's forge</h3>
       <div class="muted">"Bring me something close to right and I'll make it right." Ingots <b>${ingots}</b> (the smith keeps them for your line).</div>
       <h3 style="color:#ffb060;margin-top:10px">Reforge · ${ing(B.items.forge.reforge)} a try</h3>
-      <div class="muted small">Rares and epics. Click an affix to try it: you are offered it rerolled and ${B.items.forge.offers} others the piece lacks; take one or keep what was there. Any affix, as often as you have the ingots. It rolls at the depth the piece was found. Never an epic's signature.</div>
-      ${forgeRows || '<div class="muted">No rare or epic worn, carried or in the chest.</div>'}
+      <div class="muted small">Rares, epics and Artifacts. Click an affix to try it: you are offered it rerolled and ${B.items.forge.offers} others the piece lacks; take one or keep what was there. Any affix, as often as you have the ingots. It rolls at the depth the piece was found. Never an epic's signature, an Artifact's own gift, or an Ancient piece's great bonus.</div>
+      ${forgeRows || '<div class="muted">No rare, epic or Artifact worn, carried or in the chest.</div>'}
       <h3 style="color:#ffb060;margin-top:10px">Reshape · ${ing(rs)}</h3>
-      <div class="muted small">Rare and epic weapons and off-hands. The smith makes one into another kind, and everything else on it stays: its affixes, an epic's signature, the depth it was found.</div>
-      ${shapeRows || '<div class="muted">No rare or epic weapon or off-hand worn, carried or in the chest.</div>'}
-      <h3 style="color:#ffb060;margin-top:10px">Salvage · an epic, ${ing(S.epic)}</h3>
-      ${salv || '<div class="muted">No epic in your bag (heirlooms are never salvaged: take the ★ off first).</div>'}`;
+      <div class="muted small">Rare, epic and Artifact weapons and off-hands. The smith makes one into another kind, and everything else on it stays: its affixes, an epic's signature, an Artifact's gift, the depth it was found. A named Artifact keeps to the kinds it is found as.</div>
+      ${shapeRows || '<div class="muted">No rare, epic or Artifact weapon or off-hand worn, carried or in the chest.</div>'}
+      <h3 style="color:#ffb060;margin-top:10px">Salvage · an epic or an Artifact, ${ing(S.epic)}</h3>
+      ${salv || '<div class="muted">No epic or Artifact in your bag (heirlooms are never salvaged: take the ★ off first).</div>'}`;
   }
   function shopHtml() {
     const H = s.hero;

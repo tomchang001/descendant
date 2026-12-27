@@ -330,6 +330,20 @@
   // What a kind of weapon or off-hand is worth at the depth it was found on
   // (balance.js giftGrow): x1 at first, x2 on 50, x5 on 100.
   const giftX = (depth) => 1 + I.giftGrow * (depth / 100) ** 2;
+  // Artifacts (balance.js items.artifacts). `art` on an item is its key
+  // there, `x` its gift's roll, 0 to 1.
+  const AR = I.artifacts;
+  const artOf = (it) => (it && it.art && AR.pieces[it.art]) || null;
+  // What it gives beyond its bonuses, as mods.
+  function givesOf(it) {
+    const P = artOf(it), out = {};
+    for (const [k, v] of Object.entries((P && P.gives) || {})) out[k] = Array.isArray(v) ? +roundTo(v[0] + (v[1] - v[0]) * (it.x == null ? 0.5 : it.x), v[1] < 1 ? 0.01 : 1).toFixed(2) : v;
+    return out;
+  }
+  // An item in a sentence: "the Ox Heart", but "Gravebane", "Jack's Band".
+  const called = (it, first) => { const P = artOf(it); return (P && (P.bare || P.name.includes("'s ")) ? '' : first ? 'The ' : 'the ') + it.name; };
+  // The depth its bonuses roll at: a named Artifact's are a few deeper.
+  const rollDepth = (it) => { const P = artOf(it); return (it.depth || 1) + (P ? P.deeper == null ? AR.deeper : P.deeper : 0); };
   function itemMods(it) {
     const b = I.bases[it.base], g = 1 + I.grow * (it.depth - 1), m = {};
     if (b.armour) m.armour = Math.round(b.armour * g);
@@ -348,6 +362,7 @@
     // reaches epics already found): fireLv, fireThrift, fireDrain...
     if (it.sig && I.signatures[it.sig.k]) m[it.sig.school + SIG[it.sig.k]] = I.signatures[it.sig.k].v;
     if (it.glow) m.light = (m.light || 0) + it.glow;
+    for (const [k, v] of Object.entries(givesOf(it))) m[k] = +((m[k] || 0) + v).toFixed(2);
     return m;
   }
   const SIG = { lv: 'Lv', thrift: 'Thrift', drain: 'Drain', pierce: 'Pierce' };
@@ -376,7 +391,7 @@
       const fix = (x) => {
         const old = was[x.a], A = I.affixes[x.a];
         if (!old || !A) return;
-        const d = it.depth || 1, from = old[0] + old[1] * (d - 1), to = A.base + A.per * (d - 1);
+        const d = rollDepth(it), from = old[0] + old[1] * (d - 1), to = A.base + A.per * (d - 1);
         x.v = Math.max(A.step, roundTo(x.v * to / from, A.step));
         if (A.max) x.v = Math.min(A.max, x.v);
       };
@@ -404,12 +419,53 @@
   // The words a kind's rares and epics are named with: its own, or its slot's.
   const epicWord = (base) => I.epicB[base] || I.epicB[I.bases[base].slot];
   const rareWords = (base) => I.rareB[base] || I.rareB[I.bases[base].slot];
+  // An Ancient piece is named for what it is and what it is heavy in.
+  function ancientName(it) {
+    const A = I.affixes[it.affixes.find((x) => x.heavy).a], n = I.bases[it.base].name;
+    return A.pre ? `${AR.pieces.ancient.name} ${A.name} ${n}` : `${AR.pieces.ancient.name} ${n} ${A.name}`;
+  }
+  const artChance = (depth) => depth < AR.full ? AR.early : AR.chance;
+  const artsAt = (depth) => Object.keys(AR.pieces).filter((k) => !AR.pieces[k].boss && depth >= AR.pieces[k].from);
+  // What a boss leaves in place of his rare, or null: his own Artifact, or
+  // now and then one of an earlier boss's (balance.js artifacts `kill`).
+  function bossArt(r, boss, depth) {
+    const P = AR.pieces, own = Object.keys(P).find((k) => P[k].boss === boss);
+    if (!own || r() >= AR.kill) return null;
+    const past = Object.keys(P).filter((k) => P[k].boss && P[k].from < P[own].from);
+    return makeArtifact(r, depth, past.length && r() >= AR.own ? past[Math.floor(r() * past.length)] : own);
+  }
+  // An Artifact: `key`, or any this depth has.
+  function makeArtifact(r, depth, key) {
+    const pool = artsAt(depth), art = key || pool[Math.floor(r() * pool.length)], P = AR.pieces[art];
+    const base = P.bases ? P.bases[Math.floor(r() * P.bases.length)] : pickW(r, Object.entries(I.bases).map(([k, b]) => [k, b.w]));
+    const it = { id: ++itemIds, base, slot: I.bases[base].slot, depth, rarity: 'artifact', art, affixes: [], rules: RULES };
+    const [lo, hi] = I.rarity.artifact.roll, at = rollDepth(it), val = (a) => affixValue(a, at, lo + (hi - lo) * r());
+    if (P.affixes) for (const a of P.affixes) it.affixes.push({ a, v: val(a) });
+    else {
+      let pool = Object.keys(I.affixes).filter((a) => affixFits(a, I.bases[base], depth));
+      const big = pool.filter((a) => P.on.includes(a)), a0 = big[Math.floor(r() * big.length)], A = I.affixes[a0];
+      it.affixes.push({ a: a0, v: +roundTo(val(a0) * (P.heavy[0] + (P.heavy[1] - P.heavy[0]) * r()), A.step).toFixed(2), heavy: true });
+      while (it.affixes.length < I.rarity.artifact.affixes[1]) {
+        pool = pool.filter((a) => !it.affixes.some((x) => x.a === a));
+        const a = pool[Math.floor(r() * pool.length)];
+        it.affixes.push({ a, v: val(a) });
+      }
+    }
+    if (P.gives) it.x = +r().toFixed(3);
+    it.name = P.affixes ? P.name : ancientName(it);
+    if (!(P.gives && P.gives.light) && r() < I.glow.chance) it.glow = I.glow.light;
+    it.mods = itemMods(it);
+    return it;
+  }
   // A new item. base and rarity may be forced (the merchant's are plain).
   function makeItem(r, depth, base, rarity) {
+    const any = !base && !rarity;
     base = base || pickW(r, Object.entries(I.bases).map(([k, b]) => [k, b.w]));
     const b = I.bases[base], R_ = I.rarity;
     if (!rarity) {
       const at = (k) => R_[k].at1 + R_[k].per * (depth - 1), x = r(), epic = at('epic'), rare = at('rare'), magic = at('magic');
+      // The top of the same roll, so nothing else's share moves but normal's.
+      if (any && x >= 1 - artChance(depth) && artsAt(depth).length) return makeArtifact(r, depth);
       rarity = x < epic ? 'epic' : x < epic + rare ? 'rare' : x < epic + rare + magic ? 'magic' : 'normal';
       if (rarity === 'normal' && b.magic) rarity = 'magic';
     }
@@ -454,8 +510,9 @@
   // 2026-12-24 (balance.js forge). `it.reforge` holds a paid try's offers
   // until one is taken or the old kept, so leaving the page cannot roll
   // them again for free; until then nothing else on the piece can be tried.
-  const reforgeable = (it) => !!it && (it.rarity === 'rare' || it.rarity === 'epic');
-  const canReforge = (it, a) => reforgeable(it) && !it.reforge && it.affixes.some((x) => x.a === a);
+  // An Ancient piece's heavy bonus stays what it was found as.
+  const reforgeable = (it) => !!it && ['rare', 'epic', 'artifact'].includes(it.rarity);
+  const canReforge = (it, a) => reforgeable(it) && !it.reforge && it.affixes.some((x) => x.a === a && !x.heavy);
   // Every affix a piece's base can roll (its slot, and armour if it needs
   // it): what a reforge's offers draw from, and what the forge page lists
   // (Tom, 2026-12-17, reforging away a damage affix a helm no longer rolls:
@@ -464,11 +521,11 @@
   function reforgeOffers(r, it, a) {
     const [rlo, rhi] = I.rarity[it.rarity].roll || [0, 1], roll = () => rlo + (rhi - rlo) * r();
     let pool = slotAffixes(it).filter((x) => !it.affixes.some((y) => y.a === x));
-    const out = [{ a, v: affixValue(a, it.depth, roll()) }];
+    const at = rollDepth(it), out = [{ a, v: affixValue(a, at, roll()) }];
     for (let n = 0; n < I.forge.offers && pool.length; n++) {
       const x = pool[Math.floor(r() * pool.length)];
       pool = pool.filter((y) => y !== x);
-      out.push({ a: x, v: affixValue(x, it.depth, roll()) });
+      out.push({ a: x, v: affixValue(x, at, roll()) });
     }
     return out;
   }
@@ -493,11 +550,14 @@
   // base, and so its gift, changes, and the name's word for the kind with it
   // (the same place in the new kind's list, so going back gives the old
   // name). Not while a reforge waits for an answer.
-  const shapesOf = (it) => reforgeable(it) && (it.slot === 'weapon' || it.slot === 'offhand') ? Object.keys(I.bases).filter((k) => I.bases[k].slot === it.slot && k !== it.base) : [];
+  // A named Artifact keeps its name, and to the kinds it can be found as (an
+  // Oiled Shield is a shield).
+  const shapesOf = (it) => reforgeable(it) && (it.slot === 'weapon' || it.slot === 'offhand') ? Object.keys(I.bases).filter((k) => I.bases[k].slot === it.slot && k !== it.base && !(artOf(it) && artOf(it).bases && !artOf(it).bases.includes(k))) : [];
   const canReshape = (it, base) => !!it && !it.reforge && shapesOf(it).includes(base);
   function reshape(it, base) {
     if (!canReshape(it, base)) return false;
-    if (it.rarity === 'epic') { const w = epicWord(it.base); if (it.name.startsWith(w + ' ')) it.name = epicWord(base) + it.name.slice(w.length); }
+    if (it.rarity === 'artifact') { if (!artOf(it).affixes) it.name = ancientName({ ...it, base }); }
+    else if (it.rarity === 'epic') { const w = epicWord(it.base); if (it.name.startsWith(w + ' ')) it.name = epicWord(base) + it.name.slice(w.length); }
     else {
       const cut = it.name.lastIndexOf(' '), n = rareWords(it.base).indexOf(it.name.slice(cut + 1));
       if (n >= 0) it.name = it.name.slice(0, cut + 1) + rareWords(base)[n];
@@ -511,6 +571,9 @@
   const sellPrice = (it) => Math.max(1, Math.round(valueOf(it) * I.sell));
 
   // ---- kit: gold, gear, potions (test 7, items since test 12) ----
+  // One mod of everything worn, for what is asked of every monster every
+  // turn, where adding up the whole kit would be slow.
+  const worn = (H, k) => { let t = 0; for (const it of Object.values((H && H.gear) || {})) t += (it && it.mods && it.mods[k]) || 0; return t; };
   // What the hero wears adds up to: every mod of every item worn.
   function kit(H) {
     const out = { armour: 0, flat: 0, spellCost: 0, noDodge: false };
@@ -518,6 +581,8 @@
       if (!it || !it.mods) continue;
       for (const [k, v] of Object.entries(it.mods)) out[k] = k === 'noDodge' ? out[k] || v : (out[k] || 0) + v;
     }
+    // Jack's Band: every attribute, on top of what each has.
+    if (out.allStats) for (const k of B.stats.order) out[k] = (out[k] || 0) + out.allStats;
     // The Elements (resAll) adds to each element's resistance, inside the cap.
     if (out.resAll) for (const k of Object.values(RES)) out[k] = (out[k] || 0) + out.resAll;
     // The alchemist's potions, by element, until you leave the floor.
@@ -548,7 +613,7 @@
       st.str = Math.max(s0, Math.floor(br.share * i0)); st.int = Math.max(i0, Math.floor(br.share * s0));
     }
     const D = derived(st);
-    D.mp += K.mp || 0; D.hpRegen += K.hpRegen || 0; D.mpRegen += K.mpRegen || 0;
+    D.hp += K.hp || 0; D.mp += K.mp || 0; D.hpRegen += K.hpRegen || 0; D.mpRegen += K.mpRegen || 0;
     // Mana Aura holds back a share of the pool while it lasts: the max is
     // smaller, and comes back when it lapses (what is spent stays spent).
     if (H && H.buffs && H.buffs.aura) D.mp = Math.round(D.mp * (1 - H.buffs.aura.reserve));
@@ -579,14 +644,14 @@
     let slot = it.slot;
     if (slot === 'ring') slot = !H.gear.ring1 ? 'ring1' : !H.gear.ring2 ? 'ring2' : 'ring1';
     withMax(H, () => { const old = H.gear[slot]; H.gear[slot] = it; if (old) H.bag[i] = old; else H.bag.splice(i, 1); });
-    return `You put on the ${it.name}.`;
+    return `You put on ${called(it)}.`;
   }
   function unequip(H, slot) {
     const it = H.gear[slot];
     if (!it) return null;
     if (H.bag.length >= bagMax()) return 'Your bag is full.';
     withMax(H, () => { delete H.gear[slot]; H.bag.push(it); });
-    return `You take off the ${it.name}.`;
+    return `You take off ${called(it)}.`;
   }
   // Potion tiers (2026-12-17): a group's potions, smallest first; the one
   // that drops on depth d (the deepest whose `from` it has reached); and
@@ -615,19 +680,19 @@
       if (l.pack) {
         const P = l.pack, got = [];
         if (P.gold) { H.gold = (H.gold || 0) + P.gold; got.push(`${P.gold} gold`); P.gold = 0; }
-        if (P.item && H.bag.length < bagMax()) { H.bag.push(P.item); got.push(`the ${P.item.name}`); P.item = null; }
+        if (P.item && H.bag.length < bagMax()) { H.bag.push(P.item); got.push(`${called(P.item)}`); P.item = null; }
         if (got.length) ev.push({ t: 'r-rare', msg: `You reclaim ${P.owner}'s pack: ${got.join(' and ')}.` });
-        if (P.item) { ev.push({ t: 'warn', msg: `Your bag is full: the ${P.item.name} stays in ${P.owner}'s pack.` }); continue; }
+        if (P.item) { ev.push({ t: 'warn', msg: `Your bag is full: ${called(P.item)} stays in ${P.owner}'s pack.` }); continue; }
         s.reclaimed = true;
       } else if (l.item) {
         // Rarities the player leaves (the Items page's Pick up row, Tom
         // 2026-12-16: "I pretty much ignore anything except rare and epic
         // now"): stepped over, left where they lie. H.leave is set by the
         // page before each action; a hero without it picks up everything.
-        if (H.leave && H.leave.includes(l.item.rarity)) { ev.push({ t: 'muted', msg: `You leave the ${l.item.name} (not picking up ${l.item.rarity} items).` }); continue; }
-        if (H.bag.length >= bagMax()) { ev.push({ t: 'warn', msg: `Your bag is full: the ${l.item.name} stays on the floor.` }); continue; }
+        if (H.leave && H.leave.includes(l.item.rarity)) { ev.push({ t: 'muted', msg: `You leave ${called(l.item)} (not picking up ${l.item.rarity} items).` }); continue; }
+        if (H.bag.length >= bagMax()) { ev.push({ t: 'warn', msg: `Your bag is full: ${called(l.item)} stays on the floor.` }); continue; }
         H.bag.push(l.item);
-        ev.push({ t: l.item.rarity === 'normal' ? 'good' : 'r-' + l.item.rarity, msg: `You pick up the ${l.item.name}.` });
+        ev.push({ t: l.item.rarity === 'normal' ? 'good' : 'r-' + l.item.rarity, msg: `You pick up ${called(l.item)}.` });
       } else {
         H.pack[l.pot] = (H.pack[l.pot] || 0) + 1;
         ev.push({ t: 'good', msg: `You pick up a ${B.shop[l.pot].name.toLowerCase()}.` });
@@ -667,18 +732,18 @@
     const T = MT(m), D = I.drop, out = [];
     // The Tempest's own conduits pay nothing: he never runs out of them.
     if (m.planted) return;
-    // A boss always leaves a rare (test 14); its first kill's prize, the
+    // A boss always leaves a rare (test 14), or an Artifact in its place; its first kill's prize, the
     // book, is the line's business and the game's (s.bossDown).
     const ward = DG(s.dungeon).bossDrop, E = B.elements.types;
-    if (T.boss) out.push({ item: ward ? wardItem(s.rand, s.depth, ward === 'any' ? E[Math.floor(s.rand() * E.length)] : ward) : makeItem(s.rand, s.depth, null, 'rare') });
-    else if (m.elite) { let it = makeItem(s.rand, s.depth); if (it.rarity === 'normal') it = makeItem(s.rand, s.depth, null, 'magic'); out.push({ item: it }); }
+    if (T.boss) out.push({ item: bossArt(s.rand, m.k, s.depth) || (ward ? wardItem(s.rand, s.depth, ward === 'any' ? E[Math.floor(s.rand() * E.length)] : ward) : makeItem(s.rand, s.depth, null, 'rare')) });
+    else if (m.elite || T.prize) { let it = makeItem(s.rand, s.depth); if (it.rarity === 'normal') it = makeItem(s.rand, s.depth, null, 'magic'); out.push({ item: it }); }
     else if (s.rand() < (T.drop != null ? T.drop : D.item) * (s.itemShare != null ? s.itemShare : 1)) out.push({ item: makeItem(s.rand, s.depth) });
     if (s.rand() < D.potion) out.push({ pot: potionAt('heal', s.depth) });
     if (s.rand() < D.mana) out.push({ pot: 'mana' });
     if (!T.boss && s.rand() < scrollShare(s, m)) out.push({ pot: 'map' });
     for (const o of out) {
       (s.loot = s.loot || []).push({ x: m.x, y: m.y, ...o });
-      if (sees(s, m.x, m.y)) ev.push({ t: o.item && o.item.rarity !== 'normal' ? 'r-' + o.item.rarity : 'muted', msg: `The ${T.name} drops ${o.item ? `the ${o.item.name}` : `a ${B.shop[o.pot].name.toLowerCase()}`}.` });
+      if (sees(s, m.x, m.y)) ev.push({ t: o.item && o.item.rarity !== 'normal' ? 'r-' + o.item.rarity : 'muted', msg: `${o.item && o.item.art ? 'An Artifact! ' : ''}The ${T.name} drops ${o.item ? `${called(o.item)}` : `a ${B.shop[o.pot].name.toLowerCase()}`}.` });
     }
   }
   // Spells destroy loot on the floor by school (Tom, 2026-12-14): fire
@@ -725,7 +790,15 @@
   const burnLeft = (m) => (m.burns || []).reduce((t, b) => t + b.per * b.left, 0);
   // A shrine's Focus takes its share off the whole of it.
   const costOf = (mastery, H, k) => { const K = kit(H), f = boonOf(H, 'focus'); return +((spell(mastery, k).cost * (1 - thriftOf(H, B.spells[k].school)) + K.spellCost) * (f ? 1 - f.save : 1)).toFixed(1); };
-  const castCost = (s, k) => costOf(s.mastery, s.hero, k);
+  // A spell worn, not known (Shadowstep's Shadow Leap): `lent` while it is
+  // on, `freeCast` while it is ready, at no mana; to one who has the skill
+  // anyway, the next leap free and the rest at its price. H.cool: turns left
+  // until each is ready again, kept on the hero, so taking the piece off and
+  // on does not wind it.
+  const LENT = { leap: 'freeLeap' };
+  const lent = (H, k) => !!LENT[k] && worn(H, LENT[k]) > 0;
+  const freeCast = (H, k) => lent(H, k) && !(H.cool && H.cool[k] > 0);
+  const castCost = (s, k) => freeCast(s.hero, k) ? 0 : costOf(s.mastery, s.hero, k);
   // A shop entry's name and list price: gear is a plain base.
   const shopName = (key) => B.shop[key].kind === 'gear' ? I.bases[key].name : B.shop[key].name;
   const shopPrice = (key) => B.shop[key].kind === 'gear' ? I.bases[key].price : B.shop[key].price;
@@ -744,7 +817,7 @@
     H.bag.push(item);
     equip(H, H.bag.length - 1);
     let left = '';
-    if (H.bag.length > bagMax()) left = `; the ${H.bag.pop().name} is left behind (your bag is full)`;
+    if (H.bag.length > bagMax()) left = `; ${called(H.bag.pop())} is left behind (your bag is full)`;
     return { ok: true, msg: `Bought ${name} for ${p} gold and put it on${left}.` };
   }
   // Sell an item from the bag.
@@ -753,10 +826,10 @@
     if (!it) return null;
     const p = sellPrice(it, H);
     H.bag.splice(i, 1); H.gold = (H.gold || 0) + p;
-    return `Sold the ${it.name} for ${p} gold.`;
+    return `Sold ${called(it)} for ${p} gold.`;
   }
   // ---- what death keeps (test 13) ----
-  const RANK = { normal: 0, magic: 1, rare: 2, epic: 3, unique: 4 };
+  const RANK = { normal: 0, magic: 1, rare: 2, epic: 3, artifact: 4 };
   const carried = (H) => [...Object.values(H.gear || {}), ...(H.bag || [])].filter(Boolean);
   // The heirlooms a hero carries: back to the chest when the life ends.
   const heirlooms = (H) => carried(H).filter((it) => it.heir);
@@ -1315,6 +1388,28 @@
         }
         s.denAt = [px, py];
       }
+      // The Throne's champions, each alone in a hall. Never where you
+      // arrive or by the way down: one is a fight you may walk past. What it
+      // stands for is taken from its own hall, the small ones first (their
+      // adepts must not be left behind without them, nor they without an
+      // adept), then from others; what is left over moves to another hall.
+      if (dg.champions && layout === 'halls') {
+        const C = dg.champions, small = dg.led || {}, adepts = Object.values(small), at = (o) => s.mons.filter((m) => !m.escort && !MT(m).boss && roomOf[m.y * w + m.x] === rooms.indexOf(o));
+        const halls = mix(rooms.filter((o) => o !== hereRoom && o !== far && plain(o))).slice(0, C.n), rest = rooms.filter((o) => o !== hereRoom && !halls.includes(o) && plain(o));
+        for (const o of rest.length ? halls : []) {
+          const own = at(o).sort((a, b) => !!small[b.k] - !!small[a.k]), gone = [];
+          let hp = 0;
+          const take = (m) => { gone.push(m); hp += m.max; s.mons.splice(s.mons.indexOf(m), 1); };
+          for (const m of own) s.mons.splice(s.mons.indexOf(m), 1);
+          const [cx, cy] = mid(o), spot = clear(cx, cy) ? [cx, cy] : inside(o), c = mon(C.k, spot[0], spot[1], depth, id);
+          s.mons.push(...own);
+          for (const m of own) if (small[m.k] || hp < c.max) take(m);
+          for (const m of mix(rest.flatMap(at))) if (hp < c.max && !small[m.k] && !adepts.includes(m.k)) take(m);
+          for (const m of at(o)) for (let t = 0; t < 60; t++) { const [x, y] = inside(rest[ri(r, 0, rest.length - 1)]); if (clear(x, y)) { m.x = x; m.y = y; break; } }
+          c.xp = gone.reduce((a, m) => a + m.xp, 0); c.gold = gone.reduce((a, m) => a + m.gold, 0); c.stands = gone.length;
+          s.mons.push(c);
+        }
+      }
       // Gold lying about, in rooms other than the arrival room.
       // In a cell block, what lies about lies behind the shut doors.
       const lies = () => rooms.filter((o) => o !== hereRoom && plain(o) && (!block || o.shut));
@@ -1351,7 +1446,7 @@
       // the ordinary monsters (never a boss or his escort). Chosen last,
       // so the rest of a level is the level it was before them.
       if (dg.elites !== false && B.elites) {
-        const E = B.elites, pool = s.mons.filter((m) => !MT(m).boss && !m.escort && !m.den), traits = Object.keys(E.traits);
+        const E = B.elites, pool = s.mons.filter((m) => !MT(m).boss && !m.escort && !m.den && !MT(m).prize), traits = Object.keys(E.traits);
         for (let ne = Math.floor(E.perLevel * L.monsters + r()); ne > 0 && pool.length; ne--) {
           const m = pool.splice(ri(r, 0, pool.length - 1), 1)[0], T = MT(m);
           const ok = traits.filter((x) => !(x === 'unseen' && T.dives) && !(x === 'frost' && (T.aura || T.element === 'fire' || T.shifts || T.twin)) && !(x === 'unseen' && (T.lurks || T.fixed)));
@@ -1361,7 +1456,7 @@
           m.xp = Math.round(m.xp * E.xp); m.gold = Math.round(m.gold * E.gold);
         }
       }
-      const wsum = s.mons.reduce((t, m) => t + (MT(m).boss || m.elite || m.den ? 0 : (MT(m).drop != null ? MT(m).drop : I.drop.item)), 0);
+      const wsum = s.mons.reduce((t, m) => t + (MT(m).boss || m.elite || m.den || MT(m).prize ? 0 : (MT(m).drop != null ? MT(m).drop : I.drop.item)), 0);
       // An elite's item comes on top of the floor's budget (Tom, 2026-12-19,
       // after playing the Vale with it inside: "I think the item budget is
       // low. I think elites will add onto the loot budget because they're
@@ -1406,7 +1501,9 @@
   const iceShell = (H, sp) => Math.round(sp.flat + sp.absorb * heroD(H).hp);
   const lightOf = (H) => B.sight.torch + ((H.buffs && H.buffs.light) ? H.buffs.light.plus : 0) + (kit(H).light || 0) + (boonOf(H, 'sight') || { light: 0 }).light;
   // Sense Monsters: every monster within its radius, through walls.
-  const sensed = (s) => { const b = s.hero.buffs && s.hero.buffs.sense; return b ? s.mons.filter((m) => euclid(m, s.hero) <= b.radius + 0.5) : []; };
+  // A Seer's Circlet does the same, nearer and always.
+  const senseR = (H) => Math.max(H.buffs && H.buffs.sense ? H.buffs.sense.radius : 0, worn(H, 'senses'));
+  const sensed = (s) => { const r = senseR(s.hero); return r ? s.mons.filter((m) => euclid(m, s.hero) <= r + 0.5) : []; };
   function view(s) {
     const H = s.hero, vis = s.vis, reach = Math.max(lightOf(H), B.sight.infra) + 0.5;
     vis.fill(0);
@@ -1439,7 +1536,8 @@
   // never a boss's. (Mist Shroud's mist cut it too, until it was retired,
   // 2026-12-19; a saved monster's leftover `hazed` is ignored.)
   const noticeOf = (m, H) => {
-    const st = H && H.buffs && H.buffs.stalk && !MT(m).boss ? H.buffs.stalk.cut : 0;
+    // Pilgrim's Boots add to it, under the same floor.
+    const st = MT(m).boss ? 0 : (H && H.buffs && H.buffs.stalk ? H.buffs.stalk.cut : 0) + worn(H, 'quiet');
     return st ? Math.max(B.spells.stalk.floor, MT(m).detect - st) : MT(m).detect;
   };
   // Unaware (Exploit's weakness): asleep, or woken and not yet acted
@@ -1495,6 +1593,25 @@
   const weaponWord = (H) => H.gear && H.gear.weapon ? I.bases[H.gear.weapon.base].name.toLowerCase() : 'staff';
   // A lantern: your light, not a lit room's, and in a clear line of it.
   const lampOf = (s, m) => { const x = kit(s.hero).lampX || 0; return x && euclid(m, s.hero) <= lightOf(s.hero) + 0.5 && los(s, s.hero.x, s.hero.y, m.x, m.y) ? 1 + x : 1; };
+  // Gravebane and Giantkiller: more to what they are for, whatever hurts it.
+  // Heavy or a boss counts once, as it does for Exploit.
+  const slayOf = (H, m) => { const T = MT(m); return (T.family === 'undead' ? 1 + worn(H, 'undeadX') : 1) * (T.heavy || T.boss ? 1 + worn(H, 'bigX') : 1); };
+  // The bosses' own Artifacts, what they add to a hit and why. The Crown
+  // counts for everything of yours, burns too; the others for the blow or
+  // cast you make (s.acting), all of what it strikes, and not for what is
+  // left burning after it. Spent in endTurn.
+  function bossX(s, m) {
+    const H = s.hero, out = [], pc = (v) => `+${Math.round(v * 100)}%`;
+    let x = 1, v;
+    if (H.burn && (v = worn(H, 'burnX'))) { x *= 1 + v; out.push(`ablaze ${pc(v)}`); }
+    if (!s.acting) return { x, note: out.join('; ') };
+    if ((v = worn(H, 'firstX'))) {
+      if (m.struck == null || m.struck === s.turn) { m.struck = s.turn; x *= 1 + v; out.push(`first hit ${pc(v)}`); }
+    }
+    if (H.rally && (v = worn(H, 'killX'))) { H.rallied = true; x *= 1 + v; out.push(`after a kill ${pc(v)}`); }
+    if (H.still && (v = worn(H, 'patienceX') * H.still)) { x *= 1 + v; out.push(`patience ${pc(v)}`); }
+    return { x, note: out.join('; ') };
+  }
   // A wand: spells that strike one foe. Lance counts however many it goes
   // through; Lightning, which takes the whole line, only when it found one
   // (n: how many this cast struck). Anything with a blast, a cone, a cloud or
@@ -1523,13 +1640,29 @@
     if (m.hp <= 0) return;
     // A lantern: more to what stands in your light, whatever hurts it. Here
     // and nowhere before, so a burn (a share of the hit) is not lit twice.
-    if (mine && dmg > 0) dmg = Math.round(dmg * lampOf(s, m));
+    // A slaying weapon the same.
+    if (mine && dmg > 0) { const b = bossX(s, m); dmg = Math.round(dmg * lampOf(s, m) * slayOf(s.hero, m) * b.x); note = [note, b.note].filter(Boolean).join('; '); }
     // A mirror golem, struck again by the school that struck it last. The
     // whole of the cast that changes it lands in full (Ice Volley is four).
     const K = MT(m), by = school || 'staff';
     if (K.mirror && dmg > 0) {
       if (m.mirror !== by) { m.mirror = by; m.mirrorAt = s.turn; }
       else if (m.mirrorAt !== s.turn) { const w = Math.round(dmg * K.mirror); dmg -= w; note = [note, `mirrored, took ${w}`].filter(Boolean).join('; '); }
+    }
+    // A champion learns the schools that hit it. The whole of a turn's hits
+    // from one school meet what it knew before them (Ice Volley is four, a
+    // burn is one more), so a spell of many small hits is not worse off. An
+    // epic's Pierce goes through what it has learned as through any
+    // resistance.
+    if (K.adapts && dmg > 0 && school) {
+      const A = m.learnt = m.learnt || {}, w = m.learnAt && m.learnAt.turn === s.turn ? m.learnAt : (m.learnAt = { turn: s.turn });
+      if (w[school] == null) {
+        w[school] = A[school] || 0;
+        for (const c of Object.keys(A)) if (c !== school) A[c] = Math.max(0, +(A[c] - K.adapts.step).toFixed(2));
+        if (!B.schools[school].martial) A[school] = Math.min(K.adapts.max, +(w[school] + K.adapts.step).toFixed(2));
+      }
+      const cut = Math.min(dmg - 1, Math.round(dmg * w[school] * (1 - Math.min(1, pierceOf(s.hero, school)))));
+      if (cut > 0) { dmg -= cut; note = [note, `it knows this, took ${cut}`].filter(Boolean).join('; '); }
     }
     // Maelstrom, spent: open to everything.
     if (m.slack > 0 && K.casts) { dmg = Math.round(dmg * K.casts.open); note = [note, 'spent'].filter(Boolean).join('; '); }
@@ -1572,6 +1705,9 @@
         ev.push({ t: 'r-rare', msg: `Where ${they} fell, the air tears open: a portal to town.` });
         if (ing) { s.run.ingots = (s.run.ingots || 0) + ing; ev.push({ t: 'good', msg: `There is good iron in what is left of ${they === 'it' ? 'it' : 'the place'}: ${ing} ingots.` }); }
       }
+      // The Warlord's Standard. A kill by the very cast that spends it
+      // raises it again, for the next.
+      if (worn(s.hero, 'killX')) { if (s.acting) s.hero.rallyNext = true; else s.hero.rally = true; }
       drops(s, m, ev);
     }
   }
@@ -1695,8 +1831,10 @@
   function setAlight(s, m, dmg, ev) {
     const H = s.hero, S = B.elements.sear, per = Math.round(dmg * S.share * (1 - fireRes(H)) / S.turns), had = H.burn;
     if (per < 1 || (had && had.per > per)) return;
-    H.burn = { per, left: S.turns, clock: had ? had.clock : 0, by: m.k };
-    if (!had) ev.push({ t: 'bad', msg: `You are burning: ${per} a turn for ${S.turns} turns.` });
+    // A Cooling Band takes a turn off the end; the burn itself is as hot.
+    const left = Math.max(1, S.turns - worn(H, 'burnCut'));
+    H.burn = { per, left, clock: had ? had.clock : 0, by: m.k };
+    if (!had) ev.push({ t: 'bad', msg: `You are burning: ${per} a turn for ${left} turn${left === 1 ? '' : 's'}.` });
   }
   const fireAt = (s, x, y) => (s.fire || []).find((f) => f.x === x && f.y === y);
   // Sets a tile burning: `dmg` a turn to you while you stand on it.
@@ -1728,7 +1866,7 @@
   // cast (known, and of a school in use: the page decides it).
   function castBlock(s, x, y, k) {
     const H = s.hero, sp = spell(s.mastery, k);
-    if (H.spells && !H.spells.includes(k)) return `You cannot cast ${sp.name} now.`;
+    if (H.spells && !H.spells.includes(k) && !freeCast(H, k)) return lent(H, k) ? `${sp.name} is not ready: ${Math.ceil(H.cool[k])} more turn${Math.ceil(H.cool[k]) === 1 ? '' : 's'}.` : `You cannot cast ${sp.name} now.`;
     if (H.mp < castCost(s, k)) return 'Not enough mana.';
     if (sp.fromIce && !iceShards(s).blocks.length) return 'No ice in a clear line to shatter.';
     if (sp.kind === 'self' || sp.kind === 'area') return null;
@@ -1856,6 +1994,8 @@
   const isUtility = (k) => B.spells[k].kind === 'self' || B.spells[k].kind === 'move';
   const learners = (s, k) => (s.hero.spells || SPELLS).filter((u) => u !== k && isUtility(u) && schoolOf(u) === schoolOf(k));
   function addHit(s, k, ev) {
+    // A spell only lent teaches nothing: its school is not yours.
+    if (s.hero.spells && !s.hero.spells.includes(k) && lent(s.hero, k)) return;
     const M = s.mastery[k], had = earned(M);
     // Quick study: a hit teaches more than one (fractions kept, so x1.15
     // is not lost to rounding; the page shows whole hits).
@@ -2211,6 +2351,10 @@
     const ev = [], H = s.hero;
     // The share of a turn this action takes: a step under Tailwind, half.
     let pace = 1;
+    // For the bosses' Artifacts, until endTurn: what is struck now is struck
+    // by your own action; whether it was a cast; and whether it was neither a
+    // move nor an attack (a wait, a potion, a spell on yourself).
+    s.acting = { cast: a.type === 'cast', quiet: a.type === 'wait' || a.type === 'quaff' || (a.type === 'cast' && (B.spells[a.spell] || {}).kind === 'self') };
     if (a.type === 'move') {
       const nx = H.x + a.dx, ny = H.y + a.dy, m = monAt(s, nx, ny);
       // The captive merchant (test 14, Tom): reach him and he opens the
@@ -2262,6 +2406,8 @@
       else {
         H.x = nx; H.y = ny;
         if (H.buffs && H.buffs.tailwind) pace = 0.5;
+        // Stormstride: the step after a cast, when it is ready.
+        else if (H.afterCast && !(H.cool && H.cool.stride > 0) && worn(H, 'stride')) { pace = 0.5; (H.cool = H.cool || {}).stride = worn(H, 'stride'); }
         pickUp(s, ev);
         if (s.shrine && s.shrine.x === nx && s.shrine.y === ny) ev.push({ t: 'good', msg: `A quiet shrine. It offers ${[...s.shrine.offer.map((k) => B.shrine.boons[k].name), 'the way home'].join(', ').replace(/, ([^,]*)$/, ' or $1')}: Enter to choose, or leave it and come back.` });
         // A waystone: touched, the line keeps this depth (the game reads
@@ -2306,7 +2452,13 @@
         endTurn(s, ev);
         return ev;
       }
-      if (B.spells[k].travel === 'leap') { leap(s, k, a, ev); endTurn(s, ev); return ev; }
+      if (B.spells[k].travel === 'leap') {
+        const free = freeCast(H, k);
+        leap(s, k, a, ev);
+        if (free) (H.cool = H.cool || {})[k] = worn(H, LENT[k]);
+        endTurn(s, ev);
+        return ev;
+      }
       if (B.spells[k].martial) { strike(s, k, a, ev); endTurn(s, ev); return ev; }
       if (B.spells[k].kind === 'area') { (B.spells[k].fromIce ? shatter : burst)(s, k, ev); endTurn(s, ev); return ev; }
       // Blink (test 11): you, moved. Paid like any cast; takes the turn.
@@ -2472,8 +2624,42 @@
     if (fresh) ev.push({ t: 'hit', msg: `Your frost aura chills ${fresh === 1 ? 'a monster' : `${fresh} monsters`}: half speed.` });
   }
 
+  // Chills last a share less with a Hearthstone, one move at the least, so
+  // to stand in the Rime Queen's cold is still to be slow.
+  const chillFor = (H, n) => Math.max(1, Math.ceil(n * (1 - Math.min(1, worn(H, 'chillCut')))));
+  // What gear casts by itself: a Frostguard's Ice Armor 1, as your line has
+  // mastered it, every so many turns, whatever is left of the last. An
+  // unhurt shell is renewed without a word.
+  function gearCasts(s, ev, t) {
+    const H = s.hero, every = worn(H, 'freeIce');
+    for (const k of Object.keys(H.cool || {})) { H.cool[k] = +(H.cool[k] - t).toFixed(3); if (H.cool[k] <= 0) delete H.cool[k]; }
+    if (!every || H.hp <= 0 || (H.cool && H.cool.ice > 0)) return;
+    (H.cool = H.cool || {}).ice = every;
+    const sp = spell(s.mastery, 'ice'), n = iceShell(H, sp), had = H.buffs && H.buffs.ice;
+    (H.buffs = H.buffs || {}).ice = { left: Math.round(sp.duration * lastX()), absorb: n, max: n };
+    if (!had || had.absorb < n) ev.push({ t: 'good', msg: `Your Frostguard freezes over: the next ${n} damage is soaked.` });
+  }
+
+  // The bosses' Artifacts, at the end of your action: what it spent, and
+  // what it earned for the next.
+  function settle(s) {
+    // Emptied, never deleted: a `delete` on s every action made the engine
+    // keep the whole level as a slow lookup table, and every wall asked for
+    // paid for it (tests/tpotion.js, 5 seconds, took 38). The hero's, read
+    // far less, are only deleted when there.
+    const H = s.hero, A = s.acting || {};
+    s.acting = null;
+    if (H.rallied) H.rally = H.rallied = false;
+    if (H.rallyNext) { H.rally = true; H.rallyNext = false; }
+    if (A.cast || H.afterCast) H.afterCast = !!A.cast;
+    // Asked before the monsters move: a turn spent waiting out of a fight
+    // that then begins is not patience.
+    if (A.quiet && worn(H, 'patienceX') && inFight(s)) H.still = Math.min(AR.patienceMax, (H.still || 0) + 1); else if (H.still) H.still = 0;
+  }
+
   function endTurn(s, ev, pace = 1) {
     const H = s.hero;
+    settle(s);
     const D = heroD(H);
     // Speed (test 8): an action of a hero at speed 1.24 takes 1/1.24 of a
     // turn. Regen and the monsters' energy are paid per turn, so both are
@@ -2493,6 +2679,7 @@
       ev.push({ t: 'muted', msg: { ice2: 'Your ice armor 2 thaws: its armour and aura are gone.', tailwind: 'The tailwind dies down.', sense: 'Your sense of the monsters fades.', light: 'The ember light goes out.', ice: 'Your ice armor melts away.', chill: 'The chill leaves you.', kindled: 'The fire on you goes out.', stalk: 'You stop stalking.', aura: 'Your mana aura fades: your whole pool is yours again.', heart: 'Your fire heart cools.' }[b] });
     }
     s.turn++; s.run.turns++;
+    gearCasts(s, ev, t);
     heroFire(s, ev, t);
     // Rusted armour comes back once nothing is after you.
     if (H.rust && !inFight(s)) { H.rust = +(H.rust - B.monsters.rustMite.rusts.per * t).toFixed(3); if (H.rust <= 0) { delete H.rust; ev.push({ t: 'muted', msg: 'The last of the rust flakes off your armour.' }); } }
@@ -2547,8 +2734,22 @@
 
   // The monsters' turn. A monster that has only just noticed you spends this
   // turn noticing: you always get one move after the "!".
+  // The Dinner Bell: everything near you wakes, walls or no, and comes.
+  // Without a cry each (as a blow at a vein wakes them), or a crowd would
+  // fill the log and wake the next one past the bell's reach.
+  function rouse(s, ev) {
+    const H = s.hero, r = worn(H, 'rouse');
+    if (!r || H.hp <= 0) return;
+    let n = 0;
+    for (const m of s.mons) {
+      if (m.awake || MT(m).boss || m.escort || euclid(m, H) > r + 0.5 || muffled(s, H, m)) continue;
+      m.awake = true; m.fresh = true; m.idle = true; n++;
+    }
+    if (n) ev.push({ t: 'warn', msg: `Your Dinner Bell rings: ${n === 1 ? 'something wakes' : `${n} things wake`}, and ${n === 1 ? 'comes' : 'come'} for you.` });
+  }
   function monsters(s, ev, t) {
     const H = s.hero;
+    rouse(s, ev);
     for (const m of s.mons) {
       if (!m.awake && euclid(m, H) <= noticeOf(m, H) && los(s, m.x, m.y, H.x, H.y)) wake(s, m, ev, true);
     }
@@ -2614,7 +2815,7 @@
       const A = MT(m).aura;
       if (!A || !m.awake || H.hp <= 0 || euclid(m, H) > A.radius + 0.5 || !los(s, m.x, m.y, H.x, H.y)) continue;
       const bf = H.buffs = H.buffs || {}, had = bf.chill;
-      bf.chill = { left: Math.max((had && had.left) || 0, A.chill) };
+      bf.chill = { left: Math.max((had && had.left) || 0, chillFor(H, A.chill)) };
       if (!had) ev.push({ t: 'bad', msg: `The ${MT(m).name}'s cold reaches you: half speed while you stay within ${A.radius} tiles of ${MT(m).boss ? 'her' : 'it'}.` });
     }
     for (const m of s.mons) {
@@ -2735,6 +2936,10 @@
     const armTook = Math.max(0, dmg - resTook - took - shieldTook);
     // A shrine's Stoneskin, on what armour let through, before ice.
     const bare0 = took; took = skin(H, took); const skinTook = bare0 - took;
+    // Winterkeep: less of every hit while you are chilled. The chill stays.
+    const keep = H.buffs && H.buffs.chill ? worn(H, 'chillGuard') : 0, bare1 = took;
+    if (keep && took > 0) took = Math.max(1, Math.round(took * (1 - keep)));
+    const keepTook = bare1 - took;
     // Ice Armor soaks what armour lets through, then breaks.
     const ice = H.buffs && H.buffs.ice;
     let soaked = 0;
@@ -2747,13 +2952,14 @@
     // guards your pack for the heir.
     if (took > 0) s.lastHit = m.k;
     // What took what: armour, the shield, your resistance, when they took any.
-    const cut = [armTook > 0 && `armour took ${armTook}`, shieldTook > 0 && `shield blocked ${shieldTook}`, resTook > 0 && `${T.element} resistance took ${resTook}`, skinTook > 0 && `stoneskin took ${skinTook}`].filter(Boolean).join(', ');
+    const cut = [armTook > 0 && `armour took ${armTook}`, shieldTook > 0 && `shield blocked ${shieldTook}`, resTook > 0 && `${T.element} resistance took ${resTook}`, skinTook > 0 && `stoneskin took ${skinTook}`, keepTook > 0 && `Winterkeep took ${keepTook}`].filter(Boolean).join(', ');
     ev.push({ t: 'bad', msg: `${name} ${how} you for ${took}${cut ? ` (${cut})` : ''}${lit ? ' (kindled)' : ''}${soaked ? ` (ice took ${soaked}${H.buffs.ice ? `, ${H.buffs.ice.absorb} left` : ' and shattered'})` : ''}.` });
     // A wraith's touch (test 14) drains mana with every hit that lands,
     // armour or no: ice and armour keep the body, not the mind.
     if (T.drain && H.mp > 0) {
-      const lost = Math.min(H.mp, T.drain);
-      H.mp -= lost;
+      // Quiet Mind keeps its share of it.
+      const lost = Math.min(H.mp, T.drain * (1 - Math.min(1, worn(H, 'drainCut'))));
+      H.mp = +(H.mp - lost).toFixed(2);
       ev.push({ t: 'bad', msg: `Its touch drains ${Math.round(lost)} mana.` });
     }
     // Ice Armor bites back: a melee hit the shell soaked chills the
@@ -2770,14 +2976,16 @@
     // refreshed by each bite, never stacked. Only a bite that drew blood.
     if (T.chills && took > 0) {
       const bf = H.buffs = H.buffs || {}, had = bf.chill;
-      bf.chill = { left: Math.max((had && had.left) || 0, T.chills) };
-      if (!had) ev.push({ t: 'bad', msg: `You are chilled: half speed for ${T.chills} moves.` });
+      const n = chillFor(H, T.chills);
+      bf.chill = { left: Math.max((had && had.left) || 0, n) };
+      if (!had) ev.push({ t: 'bad', msg: `You are chilled: half speed for ${n} move${n === 1 ? '' : 's'}.` });
     }
     if (T.sears && took > 0) setAlight(s, m, dmg, ev);
     // A rust mite's bite eats your armour; with none, there is nothing to.
     if (T.rusts && took > 0 && kit(H).armour > 0) {
-      const had = H.rust || 0;
-      H.rust = +Math.min(T.rusts.max, had + T.rusts.per).toFixed(3);
+      // An Oiled Shield: half as fast, and half as deep.
+      const had = H.rust || 0, x = 1 - Math.min(1, worn(H, 'rustCut'));
+      H.rust = +Math.max(had, Math.min(T.rusts.max * x, had + T.rusts.per * x)).toFixed(3);
       if (H.rust > had) ev.push({ t: 'bad', msg: `It eats into your armour: ${Math.round(H.rust * 100)}% of it gone, for now.` });
     }
     return true;
@@ -3228,7 +3436,7 @@
     hitsFor, earned, byHits, fitMastery, costOf, placedIn, freePoints, nextAt, inherit, kit, armourK, armourCut, afterArmour, castCost, priceOf, buy,
     curve, tiersOf, potionAt, pickPotion, noticeOf, unaware, weaknesses, iceAt, dodgeOf, inFight, freshMastery, freshHero, freshRun, freshStats, derived, placed, statPrice, newLevel, view, act, rest, castBlock, MT, armourOf, resist, wardItem, seesMon, resType, resOf, pierceOf, RES, heroSpeed, weightsAt, isUtility,
     boonOf, fadeBoons, runStep, runSides, runOpens, runWatch, schoolOf, lightOf, iceShell, sensed, auraX, spellMult, schoolSpells,
-    makeItem, itemMods, refreshItems, valueOf, sellPrice, salvageOf, slotAffixes, reforgeable, canReforge, reforgeOffers, startReforge, takeReforge, giftX, shapesOf, canReshape, reshape, single, singleX, gearThrift, weaponWord, withMax, heroD, equip, unequip, sell, pickUp, lootName, shopName, shopPrice,
+    hitHero, makeItem, makeArtifact, artsAt, bossArt, artOf, givesOf, called, rollDepth, slayOf, lent, freeCast, senseR, itemMods, refreshItems, valueOf, sellPrice, salvageOf, slotAffixes, reforgeable, canReforge, reforgeOffers, startReforge, takeReforge, giftX, shapesOf, canReshape, reshape, single, singleX, gearThrift, weaponWord, withMax, heroD, equip, unequip, sell, pickUp, lootName, shopName, shopPrice,
   };
   if (typeof module !== 'undefined') module.exports = R; else root.RULES = R;
 })(this);

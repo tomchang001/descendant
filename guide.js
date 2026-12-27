@@ -38,7 +38,8 @@
   const school = (c) => col(S[c].color, S[c].name);
   const rar = (k, t) => col(I.rarity[k].color, t);
   const share = (k) => pct(I.rarity[k].at1);
-  const plain = () => pct(1 - ['magic', 'rare', 'epic'].reduce((t, k) => t + I.rarity[k].at1, 0));
+  const plain = () => pct(1 - I.artifacts.chance - ['magic', 'rare', 'epic'].reduce((t, k) => t + I.rarity[k].at1, 0));
+  const share1 = () => `About 1 in ${Math.round(1 / I.artifacts.chance)}`;
   const span = ([a, b]) => a === b ? `${a}` : `${a} or ${b}`;
   const bookPrices = () => { const p = S.order.map((c) => S[c].price).filter(Boolean), lo = Math.min(...p), hi = Math.max(...p); return lo === hi ? `${lo}` : `${lo}–${hi}`; };
   const smithAt = () => Object.entries(B.dungeons.warrens.captives).find(([, who]) => who === 'smith')[0];
@@ -95,8 +96,14 @@
         [rar('magic', 'Magic'), `${share('magic')}. ${span(I.rarity.magic.affixes)} bonuses`],
         [rar('rare', 'Rare'), `${share('rare')}. ${span(I.rarity.rare.affixes)} bonuses`],
         [rar('epic', 'Epic'), `${share('epic')}. ${span(I.rarity.epic.affixes)} strong bonuses, and a gift to one school that nothing else has`],
+        [rar('artifact', 'Artifact'), `${share1()} from depth ${I.artifacts.full} on, fewer before. Each does something no other piece does`],
       ])}<h3>Weapons</h3><p>All hit equally hard. Each is better at one thing, and more so the deeper it was found.</p>${table(['staff', 'wand', 'dagger', 'maul'].map(kind))}
       <h3>Off-hands</h3>${table(['buckler', 'tower', 'mirror', 'orb', 'book', 'parry', 'lantern'].map(kind))}
+      <h3>Artifacts</h3>${ul(
+        'Most have a name, bonuses that belong together, and one gift of their own. The bonuses are stronger the deeper you find it; the gift is the same at any depth.',
+        'An <b>Ancient</b> piece has no gift. One of its bonuses is far bigger than it should be.',
+        'The deeper you are, the more kinds there are to find. Lost or sold one? It can turn up again.',
+        `<b>Every boss has one of their own</b>, and about 1 kill in ${Math.round(1 / I.artifacts.kill)} leaves one. It is usually theirs; the later bosses sometimes leave an earlier one's.`)}
       <h3>Good to know</h3>${ul(
         'Armour cuts a share off every hit, and fades as you go deeper: keep replacing it.',
         `${I.bases.chain.name} and ${I.bases.plate.name.toLowerCase()} protect best but add ${I.bases.plate.spellCost} mana to every spell. In ${I.bases.plate.name.toLowerCase()} you cannot dodge.`,
@@ -109,7 +116,7 @@
         'You will die, and that is how the game goes on: an heir takes up the staff.',
         `<b>The heir keeps</b> your attributes, banked experience, every book learned, and ${pct(B.generations.keep)} of the practice you put into each spell.`,
         '<b>Lost:</b> gold, gear and potions.',
-        `<b>Your pack</b> (${col('#ff9a4a', '&amp;')}) stays where you fell, with your best rare or epic and ${I.pack.gold === 0.5 ? 'half' : pct(I.pack.gold)} your gold, guarded by whatever killed you. Your heir can win it back, but if they die first it is gone.`,
+        `<b>Your pack</b> (${col('#ff9a4a', '&amp;')}) stays where you fell, with your best rare, epic or Artifact and ${I.pack.gold === 0.5 ? 'half' : pct(I.pack.gold)} your gold, guarded by whatever killed you. Your heir can win it back, but if they die first it is gone.`,
         `<b>Experience is never lost.</b> Spend it on the Stats page: every attribute point you buy is there for all your heirs.`),
       more: () => `<h3>Good to know</h3>${ul(
         'Before a new hero\'s first step you can move everything: attributes, schools and spell points. After it, new points still go in but nothing comes back out.',
@@ -158,14 +165,14 @@
       lead: () => ul(
         'He has set up a <b>Forge</b> in town. It has its own page on your sheet, and works between dives while your hero lives.',
         `<b>Salvage</b> an epic you don't want: it breaks into ${F.salvage.epic} ingots. The smith keeps them for your line, so a death doesn't take them.`,
-        `<b>Reforge</b> any bonus on a rare or epic: ${F.reforge} ingots a try. You are offered it again at a new strength, or one of ${F.offers} others. Take one, or keep what you had.`,
-        `<b>Reshape</b> a rare or epic weapon or off-hand into another kind: ${F.reshape} ingots. Everything else on it stays.`,
+        `<b>Reforge</b> any bonus on a rare, epic or Artifact: ${F.reforge} ingots a try. You are offered it again at a new strength, or one of ${F.offers} others. Take one, or keep what you had.`,
+        `<b>Reshape</b> a rare, epic or Artifact weapon or off-hand into another kind: ${F.reshape} ingots. Everything else on it stays.`,
         `<b>${H.smith.length} more heirloom places</b> are for sale on the Items page, from ${num(H.smith[0])} experience.`),
       first: 'Look twice before you salvage a deep epic. If two of its bonuses are right, the forge can fix the others, a few ingots at a time.',
       more: () => `<h3>Good to know</h3>${ul(
         'You can reforge as many bonuses on a piece as you like, as often as you like. Ingots are the only limit.',
         'New bonuses are as strong as the depth the piece was found on, so the forge does most for your deepest finds.',
-        'An epic\'s gift to its school cannot be reforged.',
+        'An epic\'s gift to its school cannot be reforged, nor an Artifact\'s gift, nor the great bonus of an Ancient piece.',
         'Heirlooms can be reforged, even in the chest. They can\'t be salvaged until you take the ★ off.',
         'Ingots come from epics, and later from ore. Stop selling epics.')}`,
     },
@@ -225,7 +232,8 @@
         `<b>A new dungeon</b>, the ${B.dungeons.throne.name}, on the Dungeons page: depths ${B.dungeons.throne.top} to ${B.dungeons.throne.bottom}. Everything in it is tougher than in the valley.`,
         '<b>Fire, cold and storm are all here at once</b>, and they work together. The packs you know each have an <b>adept</b> behind them.',
         `A ${col(B.monsters.flameAdept.color, 'flame adept')} kindles you, and all fire hurts more. A ${col(B.monsters.frostAdept.color, 'frost adept')} raises ice behind you. A ${col(B.monsters.stormAdept.color, 'storm adept')} is gone when you reach it.`,
-        'Most floors are <b>great lit halls full of pillars</b>. Two steps put one between you and almost anything that shoots.'),
+        'Most floors are <b>great lit halls full of pillars</b>. Two steps put one between you and almost anything that shoots.',
+        `Some of those halls hold only a ${col(B.monsters.champion.color, 'court champion')}: one tough fighter that learns whichever school you hit it with. Switch schools, or walk past it.`),
       first: 'Before you cast, choose which one to stop first. It is seldom the nearest.',
       more: () => `<h3>Ice that isn't yours</h3>${ul(
         `Ice with a red edge stops you. Hit it ${B.monsters.frostAdept.walls.blows} times to break it, or walk round.`,
@@ -260,6 +268,8 @@
     t.throws ? `hurls ${t.element === 'fire' ? 'fire' : 'boulders'} ${t.throwX ? `at ${pct(t.throwX)} of its hit` : 'just as hard'} from up to ${t.throws} tiles: get out of its sight, not out of its reach` : null,
     t.shifts ? `wears one element at a time, and changes after every ${t.shifts.every} of its actions: fire, then cold, then storm. It resists what it wears by half, and hits with it` : null,
     t.mirror ? `takes ${pct(t.mirror)} less from the school that hit it last, any school or your staff, until another hits it` : null,
+    t.adapts ? `learns: each turn a school hits it, it takes ${pct(t.adapts.step)} less from that school from then on, up to ${pct(t.adapts.max)}, and forgets as much about the others. A ${low('assassination')} blade ignores it` : null,
+    t.prize ? 'always drops an item, magic or better, and pays what the crowd it stands for would have' : null,
     t.slowX ? `chills and cripples slow it by ${pct(1 - t.slowX)}, not half` : null,
     t.twin ? `made of two elements: it wears one, resists the other by ${pct(t.twin)} too, and changes over each time it breathes` : null,
     t.kindles ? `every ${t.kindles.every} of its actions, kindles you: the fire in every hit does ${pct(t.kindles.x)} more for ${t.kindles.moves} of your moves` : null,
@@ -368,6 +378,7 @@
     stormAdept: ['It lets you get almost close enough.', 'Walking up to it is what it wants. Strike it from range, or straight after it blinks, while it cannot do it again.'],
     shifter: ['It cannot decide what it is, and it is angry about it.', 'Watch its colour. Hold the spell it is resisting for a turn or two, and it will change into something that minds.'],
     mirrorGolem: ['You can see yourself in it. You look tired.', 'Take turns: one school, then the other. If you only have one, a tap of your staff clears the glass.'],
+    champion: ['Each court sends one to keep its halls. They do not lose the same way twice.', 'It is alone, and it learns whatever you keep doing. Change schools when your numbers drop, or use a blade. Asleep, it lets you walk past.'],
     drake: ['A whelp that nobody stopped in time. It has learned a second trick.', 'It breathes one element and then the other, so one kind of resistance is not enough. Stay out of its reach between breaths.'],
     maelstrom: ['What the spirits call their king. Somebody watched it from far away once, and wrote down the first spell book.', 'You know these spells, so you know how they end. Keep a pillar near, get out of the way of the last one, and hit it while it is spent.'],
     undermaw: ['The miners dug until they reached the roof of its mouth.', 'Nothing reaches it underground, so spend your mana while it is up. Get off cracked ground at once: that is where it is going to be. A burn goes down with it.'],
@@ -383,6 +394,8 @@
     const D = B.dungeons[d], at = {};
     let from = D.top;
     for (const [to, w] of D.weights) { for (const k of Object.keys(w)) (at[k] = at[k] || [from, to])[1] = Math.min(to, D.bottom); from = to + 1; }
+    // The Throne's champions, on every floor of halls: the last is a web.
+    if (D.champions) at[D.champions.k] = [D.top, D.bottom - 1];
     if (D.boss) at[D.boss.k] = [D.bottom, D.bottom];
     return at;
   }

@@ -1,5 +1,37 @@
 # Descendant: what changed
 
+## 1.10 (27 December)
+
+**Artifacts**
+- **A new kind of item, in orange: about 1 drop in 50.** Nineteen of them so
+  far, and each does something no other piece does. One lets you sense
+  monsters nearby all the time, one keeps monsters from draining all your
+  mana, one lends you Shadow Leap whatever your schools. One is a Dinner
+  Bell: everything near you wakes up and comes. Wear it at your own risk.
+- Their bonuses are a little stronger than an epic's, and grow with the depth
+  you find them on. What makes each one special is the same at any depth.
+- **Ancient** pieces have no gift, but one of their bonuses is far bigger than
+  it should be.
+- **Every boss has one of their own**, and about 1 boss kill in 10 leaves an
+  Artifact. Most turn the boss's trick to your use: the Cinder King's crown
+  makes you hit harder while you burn, and the Rime Queen's armour protects
+  you while you are chilled.
+- They start at depth 3, and the deeper you are the more kinds there are. If
+  you lose one, it can turn up again.
+- The smith can reforge and reshape them, but not change what makes them
+  special.
+
+**The Elemental Throne**
+- **Court champions.** Some of the pillared halls now hold one tough fighter
+  instead of a crowd. It learns whichever school you keep hitting it with,
+  so change spells when your numbers drop. A Shadow blade ignores what it has
+  learned. It pays what the crowd would have and always drops an item, and
+  while it sleeps you can walk past it.
+
+**Attributes**
+- **You can put as many points as you like into one attribute.** It used to
+  stop at 8.
+
 ## 1.9 (25 December)
 
 **A new dungeon: the Elemental Throne**
