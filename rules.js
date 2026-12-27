@@ -84,7 +84,14 @@
   // block a spell: it stops at the first one on its line).
   // Walks line()'s tiles without building them, and stops at the first wall:
   // on a village's open ground every tile of the map is asked for each turn.
-  function los(s, x0, y0, x1, y1) {
+  // The line back is not the same line, so one alone is not enough: until
+  // 2026-12-27, of tiles within 7 that saw each other 1.5% did so one way
+  // only (3.8% among the Throne's pillars), and a monster could shoot you
+  // from where you could not shoot back. Either line clear is sight, for
+  // both; and what flies follows the clear one (path).
+  const los = (s, x0, y0, x1, y1) => ray(s, x0, y0, x1, y1) || ray(s, x1, y1, x0, y0);
+  const path = (s, x0, y0, x1, y1) => ray(s, x0, y0, x1, y1) || !ray(s, x1, y1, x0, y0) ? line(x0, y0, x1, y1) : line(x1, y1, x0, y0).reverse();
+  function ray(s, x0, y0, x1, y1) {
     const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
     let err = dx + dy;
     for (let first = true; x0 !== x1 || y0 !== y1; first = false) {
@@ -534,11 +541,29 @@
     it.reforge = { a, offers: reforgeOffers(r, it, a) };
     return true;
   }
+  // Signatures (the Lower Mines, 2026-12-27): an epic's, tried the same way.
+  // The offers are others than its own, never twice the same; the old one
+  // can always be kept.
+  const canSign = (it) => !!it && it.rarity === 'epic' && !!it.sig && !it.reforge;
+  function startSign(r, it) {
+    if (!canSign(it)) return false;
+    let pool = Object.keys(I.signatures).flatMap((k) => B.schools.order.map((school) => ({ k, school }))).filter((o) => o.k !== it.sig.k || o.school !== it.sig.school);
+    const offers = [];
+    while (offers.length < I.forge.offers) { const o = pool[Math.floor(r() * pool.length)]; pool = pool.filter((q) => q !== o); offers.push(o); }
+    it.reforge = { a: 'sig', offers };
+    return true;
+  }
   // n: which offer to take; anything else keeps the old affix. Returns the
   // affix now in that place.
   function takeReforge(it, n) {
     const p = it && it.reforge;
     if (!p) return null;
+    if (p.a === 'sig') {
+      const o = p.offers[n];
+      if (o) it.sig = { k: o.k, school: o.school };
+      delete it.reforge; it.mods = itemMods(it);
+      return o ? 'sig' : null;
+    }
     const i = it.affixes.findIndex((x) => x.a === p.a), o = p.offers[n];
     if (o && i >= 0) it.affixes[i] = { a: o.a, v: o.v };
     delete it.reforge;
@@ -731,7 +756,8 @@
   function drops(s, m, ev) {
     const T = MT(m), D = I.drop, out = [];
     // The Tempest's own conduits pay nothing: he never runs out of them.
-    if (m.planted) return;
+    // Nor does what comes up a lode's shafts, or what a tender grew again.
+    if (m.planted || m.free) return;
     // A boss always leaves a rare (test 14), or an Artifact in its place; its first kill's prize, the
     // book, is the line's business and the game's (s.bossDown).
     const ward = DG(s.dungeon).bossDrop, E = B.elements.types;
@@ -752,7 +778,16 @@
   // falls after the blast, so a spell never destroys its own kill's drop;
   // the next one may.
   const ruins = { fire: (l) => l.pot === 'map', arcane: (l) => !!l.pot && B.shop[l.pot].kind === 'potion' };
-  function scorch(s, sp, at, struck, ev) {
+  function scorch(s, sp, at, struck, ev, tiles) {
+    // Fire burns spores away: all along its flight, under the blast, or on a
+    // cone's tiles, and where what it struck stands.
+    if (sp.school === 'fire' && s.spore) {
+      const n = s.spore.length, r = (sp.splash || 0) + 0.5;
+      tiles = tiles || line(s.hero.x, s.hero.y, at.x, at.y);
+      s.spore = s.spore.filter((f) => !tiles.some(([x, y]) => x === f.x && y === f.y) && euclid(f, at) > r && !struck.some((m) => m.x === f.x && m.y === f.y));
+      if (s.spore.length < n) ev.push({ t: 'muted', msg: 'The spores go up in the flames.' });
+      if (!s.spore.length) delete s.spore;
+    }
     const bad = ruins[sp.school];
     if (!bad || !(s.loot && s.loot.length)) return;
     const reach = (sp.splash || 0) + 0.5;
@@ -1484,6 +1519,25 @@
         });
         if (at.length) { const [x, y] = at[Math.floor(r() * at.length)]; s.veins = [{ x, y, left: B.vein.blows }]; }
       }
+      // A lode (the Lower Mines): the ore and its three shafts, in the walls
+      // of one room, well apart and all a short walk from the ore. Never
+      // where you arrive, nor on the boss's floor.
+      if (dg.lodes && !bottom && r() < dg.lodes) for (const o of mix(rooms)) {
+        if (o === hereRoom || (s.merchant && rooms.indexOf(o) === s.merchant.room)) continue;
+        const face = [];
+        for (let y = o.y - 1; y <= o.y + o.h; y++) for (let x = o.x - 1; x <= o.x + o.w; x++) {
+          if (x < 1 || y < 1 || x > w - 2 || y > h - 2 || !walls[y * w + x]) continue;
+          const to = N8.slice(0, 4).map(([a, b]) => [x + a, y + b]).find(([a, b]) => !walls[b * w + a] && a >= o.x && b >= o.y && a < o.x + o.w && b < o.y + o.h);
+          if (to) face.push({ x, y, fx: to[0], fy: to[1] });
+        }
+        if (face.length < 12) continue;
+        const ore = face[Math.floor(r() * face.length)], near = dist(s, ore.fx, ore.fy), ways = [], gap = (p) => Math.min(...[ore, ...ways].map((q) => euclid(p, q)));
+        const ok = face.filter((p) => near[p.fy * w + p.fx] <= B.lode.walk);
+        while (ways.length < 3) { const p = ok.slice().sort((a, b) => gap(b) - gap(a))[0]; if (!p || gap(p) < B.lode.apart) break; ways.push(p); }
+        if (ways.length < 3) continue;
+        s.lode = { x: ore.x, y: ore.y, layer: 0, left: B.lode.blows, ways };
+        break;
+      }
       run.deepest = Math.max(run.deepest, depth);
       if (boonOf(hero, 'sight')) mapAll(s);
       view(s);
@@ -1516,7 +1570,7 @@
     // see, and so the shut doors ahead. A line to a wall far down a hall
     // grazes the wall before it, and showed you only the nearest few.
     if (s.lamps) for (let i = 0, n = s.w * s.h; i < n; i++) if (vis[i] === 1 && !s.walls[i] && s.roomOf[i] < 0) for (const j of [i - 1, i + 1, i - s.w, i + s.w]) if (s.walls[j] && !vis[j]) { vis[j] = 1; s.seen[j] = 1; }
-    for (const v of s.veins || []) if (euclid(v, H) <= B.vein.glint + 0.5 && los(s, H.x, H.y, v.x, v.y)) { vis[v.y * s.w + v.x] = 1; s.seen[v.y * s.w + v.x] = 1; }
+    for (const v of [...(s.veins || []), ...(s.lode ? [s.lode] : [])]) if (euclid(v, H) <= B.vein.glint + 0.5 && los(s, H.x, H.y, v.x, v.y)) { vis[v.y * s.w + v.x] = 1; s.seen[v.y * s.w + v.x] = 1; }
   }
   const sees = (s, x, y) => s.vis[y * s.w + x] === 1;
   // A monster you see: on a tile you see, and, for one that lurks (the
@@ -1551,7 +1605,8 @@
     m.burns && m.burns.length && 'burning', m.chill > 0 && 'chilled', m.crippled > 0 && 'crippled',
     m.frozen > 0 && 'frozen', m.kindled > 0 && 'kindled', m.shocked && 'shocked'].filter(Boolean);
   // Your dodge now: Dexterity's and gear's, plus Stalk's, inside the cap.
-  const dodgeOf = (H) => Math.min(B.stats.dodgeCap, heroD(H).dodge + (H.buffs && H.buffs.stalk ? H.buffs.stalk.dodge : 0));
+  // `slip`: the turn of a Shadow Leap (endTurn takes it away again).
+  const dodgeOf = (H) => Math.min(B.stats.dodgeCap, heroD(H).dodge + (H.buffs && H.buffs.stalk ? H.buffs.stalk.dodge : 0) + (H.slip || 0));
   function wake(s, m, ev, fresh) {
     if (m.awake) return;
     m.awake = true; m.fresh = fresh; m.idle = true;
@@ -1675,6 +1730,11 @@
       if (s.mons.includes(m)) s.mons.splice(s.mons.indexOf(m), 1);
       else if (s.under) s.under = s.under.filter((o) => o !== m);
       if (MT(m).burst) blowUp(s, m, ev);
+      if (MT(m).spores) puff(s, m.x, m.y, 0, B.spore.turns, m.k);
+      // A dead sporeling, for a tender to grow again. The oldest are gone.
+      if (m.k === 'sporeling' && !m.planted) { (s.husks = s.husks || []).push({ x: m.x, y: m.y, wave: !!m.wave }); if (s.husks.length > 12) s.husks.shift(); }
+      // Motherroot: by your own hand, and never by the mould itself.
+      if (mine && worn(s.hero, 'rootX') && !MT(m).boss) mould(s, m, ev);
       // A splitting elite: its kind, ordinary, at half an ordinary one's
       // health, on free tiles beside where it fell, awake.
       const sp = MT(m).split;
@@ -1690,7 +1750,9 @@
       const H = s.hero, drain = school && kit(H)[school + 'Drain'], max = heroD(H).mp;
       const back = drain ? +Math.min(max - H.mp, drain * max).toFixed(1) : 0;
       if (back > 0) H.mp = +(H.mp + back).toFixed(1);
-      ev.push({ t: 'good', msg: `The ${MT(m).name} dies.${m.planted ? '' : ` +${m.xp} experience`}${m.gold ? `, +${m.gold} gold` : ''}${back > 0 ? `, +${back} mana` : ''}.` });
+      // What it paid, if anything: one worth nothing just dies ("dies..", once).
+      const paid = [m.planted || m.free ? '' : `+${m.xp} experience`, m.gold ? `+${m.gold} gold` : '', back > 0 ? `+${back} mana` : ''].filter(Boolean).join(', ');
+      ev.push({ t: 'good', msg: `The ${MT(m).name} dies.${paid && ` ${paid}.`}` });
       // The boss's death opens the way out where he fell (test 14).
       if (MT(m).boss) {
         s.portal = [m.x, m.y]; s.bossDown = true;
@@ -1700,7 +1762,8 @@
         // list of monsters, or a spell's, may still hold them.
         const left = s.mons.filter((o) => o.planted);
         for (const o of left) { o.hp = 0; s.mons.splice(s.mons.indexOf(o), 1); }
-        if (left.length) ev.push({ t: 'good', msg: `Without him the conduit${left.length > 1 ? 's go' : ' goes'} dark.` });
+        if (left.length) ev.push({ t: 'good', msg: MT(m).mother ? 'Without her, what she called falls over where it stands.' : `Without him the conduit${left.length > 1 ? 's go' : ' goes'} dark.` });
+        if (MT(m).mother) { delete s.spore; delete s.sprouts; }
         const they = MT(m).they || 'he', ing = DG(s.dungeon).bossIngots;
         ev.push({ t: 'r-rare', msg: `Where ${they} fell, the air tears open: a portal to town.` });
         if (ing) { s.run.ingots = (s.run.ingots || 0) + ing; ev.push({ t: 'good', msg: `There is good iron in what is left of ${they === 'it' ? 'it' : 'the place'}: ${ing} ingots.` }); }
@@ -1728,14 +1791,75 @@
   const veinAt = (s, x, y) => (s.veins || []).find((v) => v.x === x && v.y === y);
   // Rock that may go: never the level's own edge, never a vein (its ore is
   // yours to dig).
-  const soft = (s, x, y) => x > 0 && y > 0 && x < s.w - 1 && y < s.h - 1 && !!s.walls[y * s.w + x] && !veinAt(s, x, y);
+  const soft = (s, x, y) => x > 0 && y > 0 && x < s.w - 1 && y < s.h - 1 && !!s.walls[y * s.w + x] && !veinAt(s, x, y) && !lodeAt(s, x, y) && wayAt(s, x, y) < 0;
+  const lodeAt = (s, x, y) => !!s.lode && s.lode.x === x && s.lode.y === y;
+  const wayAt = (s, x, y) => s.lode ? s.lode.ways.findIndex((p) => p.x === x && p.y === y) : -1;
+  // The first blow at a vein or a lode: what sleeps near it hears.
+  function clang(s, v, ev, what) {
+    let n = 0;
+    for (const m of s.mons) if (!m.awake && euclid(m, v) <= B.vein.noise) { m.awake = true; m.fresh = true; m.idle = true; n++; }
+    ev.push({ t: 'warn', msg: `You swing at the ${what}. The noise carries${n ? ': something heard it' : ''}.` });
+  }
+  // ---- the lode (balance.js `lode`; Tom, 2026-12-27) ----
+  // Whatever of a wave is still to come, or still alive.
+  const waveOn = (s) => !!(s.lode && s.lode.wave);
+  function dig(s, ev) {
+    const L = s.lode, D = B.lode;
+    if (!L.layer && L.left === D.blows) clang(s, L, ev, 'lode');
+    if (--L.left > 0) { ev.push({ t: 'muted', msg: `The ore is coming loose: ${L.left} more.` }); return; }
+    const n = D.pays[L.layer]; L.layer++; L.left = D.blows;
+    s.run.ingots = (s.run.ingots || 0) + n;
+    ev.push({ t: 'r-rare', msg: `A layer comes away: ${n} ingot${n > 1 ? 's' : ''} for the smith. ${D.pays.length - L.layer ? `${D.pays.length - L.layer} more behind it.` : 'That was the last of it.'}` });
+    // Who is coming, and up which shaft: known before the powder is spent.
+    const may = ['shooters', 'brutes', 'big'].filter((k) => k !== L.out), deal = (a) => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(s.rand() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+    L.out = deal(may)[0];
+    const who = deal(['swarm', 'shooters', 'brutes', 'big'].filter((k) => k !== L.out));
+    L.wave = { in: D.warn, clock: 0, powder: true, groups: who.map((k, i) => { const G = D.groups[k]; return { k, way: i, late: 0, left: Array.from({ length: Math.max(1, Math.round(G.share * D.waves[L.layer - 1])) }, (_, j) => G.kinds[j % G.kinds.length]) }; }) };
+    ev.push({ t: 'bad', msg: `The rock rings like a bell, and something under it answers. About ${D.warn} turns, up the old shafts in the walls.` });
+    for (const g of L.wave.groups) ev.push({ t: 'warn', msg: `From the ${whence(s.hero, L.ways[g.way])}: ${D.groups[g.k].hear}.` });
+    ev.push({ t: 'muted', msg: 'The miners left one good charge of powder. Walk into a shaft to bring it down, and what is in it comes late, by another.' });
+  }
+  // North, south-east: from one tile to another, in words.
+  const whence = (a, b) => { const d = Math.round(Math.atan2(b.y - a.y, b.x - a.x) / (Math.PI / 4)); return ['west', 'north-west', 'north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west'][d + 4]; };
+  // The powder, at a shaft. True if it went off (that is your turn).
+  function blast(s, n, ev) {
+    const L = s.lode, W = L.wave, g = W && W.groups.find((o) => o.way === n && o.left.length), D = B.lode;
+    const no = (msg) => { ev.push({ t: 'warn', msg, free: true }); return false; };
+    if (!W) return no('An old shaft, going down further than your light does. Something breathes at the bottom of it.');
+    if (!g) return no('Nothing is coming up this one.');
+    if (!W.powder) return no('You have no powder left for this one.');
+    if (W.in <= 0) return no('Too late: they are at the top of it.');
+    W.powder = false; g.late = D.late; g.shut = n; g.way = (n + 1) % 3;
+    ev.push({ t: 'splash', at: [L.ways[n].x, L.ways[n].y], r: 1, color: '#ffbe46' }, { t: 'r-rare', msg: `You bring the shaft down. ${D.groups[g.k].name[0].toUpperCase()}${D.groups[g.k].name.slice(1)} will have to find another way up: about ${D.late} turns behind the rest.` });
+    return true;
+  }
+  // The wave, a turn at a time: up the shafts, `pour` from each, onto the
+  // nearest free floor to its mouth.
+  function lodeTurn(s, ev, t) {
+    const L = s.lode, W = L && L.wave, H = s.hero;
+    if (!W || H.hp <= 0) return;
+    W.in = +(W.in - t).toFixed(3); W.clock += t;
+    while (W.clock >= 1 - 1e-9) {
+      W.clock -= 1;
+      for (const g of W.groups) {
+        if (!g.left.length || W.in > 1e-9 - g.late) continue;
+        const p = L.ways[g.way], G = B.lode.groups[g.k], at = [];
+        for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+          const x = p.fx + dx, y = p.fy + dy;
+          if (!wall(s, x, y) && !monAt(s, x, y) && !iceAt(s, x, y) && !(x === H.x && y === H.y) && !(s.captive && s.captive.x === x && s.captive.y === y) && los(s, p.fx, p.fy, x, y)) at.push({ x, y });
+        }
+        at.sort((a, b) => euclid(a, { x: p.fx, y: p.fy }) - euclid(b, { x: p.fx, y: p.fy }));
+        if (!g.up) { g.up = true; ev.push({ t: 'splash', at: [p.x, p.y], r: 1, color: G.color }, { t: 'bad', msg: `Out of the shaft to the ${whence(H, p)}: ${G.name}!` }); }
+        for (const q of at.slice(0, B.lode.pour)) if (g.left.length) { const m = mon(g.left.shift(), q.x, q.y, s.depth, s.dungeon); Object.assign(m, { awake: true, fresh: true, xp: 0, gold: 0, free: true, wave: true }); s.mons.push(m); }
+      }
+    }
+    if (W.groups.some((g) => g.left.length) || s.mons.some((m) => m.wave)) return;
+    L.wave = null;
+    ev.push({ t: 'good', msg: L.layer < B.lode.pays.length ? `That was all of them. The shafts are quiet, and the lode has ${B.lode.pays.length - L.layer} more layer${B.lode.pays.length - L.layer > 1 ? 's' : ''}: the next will bring more.` : 'That was all of them, and the lode is empty. The shafts are quiet.' });
+  }
   // Blows at a vein: yours alone, by walking into it.
   function mine(s, v, ev) {
-    if (v.left === B.vein.blows) {
-      let n = 0;
-      for (const m of s.mons) if (!m.awake && euclid(m, v) <= B.vein.noise) { m.awake = true; m.fresh = true; m.idle = true; n++; }
-      ev.push({ t: 'warn', msg: `You swing at the vein. The noise carries${n ? ': something heard it' : ''}.` });
-    }
+    if (v.left === B.vein.blows) clang(s, v, ev, 'vein');
     if (--v.left > 0) { ev.push({ t: 'muted', msg: `The ore is coming loose: ${v.left} more.` }); return; }
     s.veins = s.veins.filter((o) => o !== v); s.walls[v.y * s.w + v.x] = 0;
     s.run.ingots = (s.run.ingots || 0) + B.vein.ingots;
@@ -1835,6 +1959,67 @@
     const left = Math.max(1, S.turns - worn(H, 'burnCut'));
     H.burn = { per, left, clock: had ? had.clock : 0, by: m.k };
     if (!had) ev.push({ t: 'bad', msg: `You are burning: ${per} a turn for ${left} turn${left === 1 ? '' : 's'}.` });
+  }
+  // ---- the Lower Mines' rot (2026-12-27) ----
+  // Poison: one at a time, the strongest, its turns added up. On the hero
+  // and by whole turns, as a burn is.
+  function venom(s, dmg, turns, by, ev) {
+    const H = s.hero, P = B.poison, had = H.poison, per = Math.max(1, Math.round(dmg * P.share)), p = H.poison = had || { per: 0, left: 0, clock: 0 };
+    if (per > p.per) { p.per = per; p.by = by; }
+    p.left = Math.min(P.max, p.left + turns);
+    if (!had) ev.push({ t: 'bad', msg: `You are poisoned: ${p.per} a turn, and ${worn(H, 'toad') ? 'the Toadstone keeps your health coming back all the same' : 'no health comes back by itself while it lasts. A healing potion ends it'}.` });
+  }
+  const sporeAt = (s, x, y) => (s.spore || []).find((f) => f.x === x && f.y === y);
+  // A cloud, `r` tiles round. by: the kind whose it is, for whoever dies in it.
+  function puff(s, x, y, r, turns, by) {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (wall(s, x + dx, y + dy)) continue;
+      const f = sporeAt(s, x + dx, y + dy);
+      if (f) f.left = Math.max(f.left, turns); else (s.spore = s.spore || []).push({ x: x + dx, y: y + dy, left: turns, by });
+    }
+  }
+  // Ground that is about to go bad: `left` turns of warning, then a cloud.
+  const sprout = (s, X, by) => { (s.sprouts = s.sprouts || []).push({ x: s.hero.x, y: s.hero.y, r: X.radius, left: X.warn, turns: X.turns, by }); };
+  // The cloud you stand in, the poison in you, and the clouds' own time.
+  // Before the monsters move, as burning ground is: what goes bad in their
+  // turn leaves you one move to get out.
+  function sporeTurn(s, ev, t) {
+    const H = s.hero, S = B.spore, f = sporeAt(s, H.x, H.y), p = H.poison;
+    if (f && H.hp > 0) {
+      const bite = S.dmg * scale(s.depth), took = skin(H, Math.max(1, Math.round(bite * S.x * t)));
+      H.hp -= took; s.lastHit = f.by;
+      ev.push({ t: 'bad', msg: `You breathe the spores: ${took}.` });
+      venom(s, bite, S.poison * t, f.by, ev);
+    }
+    if (p && H.hp > 0) {
+      p.clock += t;
+      while (p.clock >= 1 - 1e-9 && p.left > 1e-9 && H.hp > 0) { const per = skin(H, p.per); p.clock -= 1; p.left--; H.hp -= per; s.lastHit = p.by; ev.push({ t: 'bad', msg: `The poison takes ${per}.` }); }
+      if (p.left <= 1e-9) { delete H.poison; ev.push({ t: 'muted', msg: 'The poison has run its course.' }); }
+    }
+    if (s.spore) { for (const q of s.spore) q.left -= t; s.spore = s.spore.filter((q) => q.left > 1e-9); if (!s.spore.length) delete s.spore; }
+    if (s.sprouts) {
+      for (const q of s.sprouts) if ((q.left -= t) <= 1e-9) puff(s, q.x, q.y, q.r, q.turns, q.by);
+      s.sprouts = s.sprouts.filter((q) => q.left > 1e-9); if (!s.sprouts.length) delete s.sprouts;
+    }
+  }
+  // Motherroot's mould: the same trick, on them.
+  function mould(s, m, ev) {
+    const n = Math.max(1, Math.round(m.max * worn(s.hero, 'rootX')));
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const x = m.x + dx, y = m.y + dy, f = (s.mould || []).find((q) => q.x === x && q.y === y);
+      if (wall(s, x, y)) continue;
+      if (f) { f.left = 3; f.dmg = Math.max(f.dmg, n); } else (s.mould = s.mould || []).push({ x, y, left: 3, dmg: n });
+    }
+    s.mouldT = s.mouldT || 0;
+  }
+  function mouldTurn(s, ev, t) {
+    if (!s.mould) return;
+    s.mouldT += t;
+    while (s.mouldT >= 1 - 1e-9) {
+      s.mouldT -= 1;
+      for (const f of s.mould.slice()) { const m = f.left > 0 && monAt(s, f.x, f.y); f.left--; if (m) { const rs = resist(m, f.dmg, 'staff'); hurt(s, m, rs.dmg, ev, 'The mould', rs.note); } }
+    }
+    s.mould = s.mould.filter((f) => f.left > 0); if (!s.mould.length) { delete s.mould; delete s.mouldT; }
   }
   const fireAt = (s, x, y) => (s.fire || []).find((f) => f.x === x && f.y === y);
   // Sets a tile burning: `dmg` a turn to you while you stand on it.
@@ -1937,6 +2122,9 @@
       const dx = x - H.x, dy = y - H.y, K = Math.ceil((sp.range + 1) / Math.hypot(dx, dy));
       tx = H.x + dx * K; ty = H.y + dy * K;
     }
+    // By the way that is clear to the tile aimed at, then on past it.
+    let way = path(s, H.x, H.y, x, y);
+    if (sp.travel === 'line') { const all = line(H.x, H.y, tx, ty), i = all.findIndex(([a, b]) => a === x && b === y); way = i < 0 ? all : way.concat(all.slice(i + 1)); }
     // Lance (pierce): goes on through `pierce` monsters after the first,
     // each one passed costing `falloff` of the damage. mult: what each
     // struck monster takes of the full hit.
@@ -1945,7 +2133,7 @@
     const through = [], room = sp.through ? Infinity : 1 + Math.round(sp.pierce || 0);
     // Shadow Leap (shadow II): where you land, and the monster struck.
     if (sp.travel === 'leap') {
-      const L = leapPath(s, x, y), by = leapAround(s, L.land, L.hit);
+      const L = leapPath(s, x, y), by = leapAround(s, L.land, L.hit, sp.aroundR);
       return { sp, end: L.hit ? [L.hit.x, L.hit.y] : L.land, hit: L.hit, struck: (L.hit ? [L.hit] : []).concat(by), mult: (L.hit ? [1] : []).concat(by.map(() => sp.around || 0)), land: L.land };
     }
     // A thundercloud (storm II): the circle under the tile aimed at, what
@@ -1964,7 +2152,7 @@
     }
     // Lobbed (Mortar): over everything, onto the tile aimed at.
     if (sp.travel === 'lob') { end = [x, y]; hit = monAt(s, x, y) || null; }
-    else for (const [px, py] of line(H.x, H.y, tx, ty).slice(1)) {
+    else for (const [px, py] of way.slice(1)) {
       if (wall(s, px, py) || Math.hypot(px - H.x, py - H.y) > sp.range + 0.5) break;
       end = [px, py];
       const m = monAt(s, px, py);
@@ -2261,7 +2449,7 @@
   function leapPath(s, x, y) {
     const H = s.hero;
     let land = [H.x, H.y], hit = null;
-    for (const [tx, ty] of line(H.x, H.y, x, y).slice(1)) {
+    for (const [tx, ty] of path(s, H.x, H.y, x, y).slice(1)) {
       if (wall(s, tx, ty) || iceAt(s, tx, ty) || (s.merchant && s.merchant.x === tx && s.merchant.y === ty) || (s.captive && s.captive.x === tx && s.captive.y === ty)) break;
       const m = monAt(s, tx, ty);
       if (m) { hit = m; break; }
@@ -2269,25 +2457,27 @@
     }
     return { land, hit };
   }
-  // Every monster beside a landing but the one leapt at (2026-12-20).
-  const leapAround = (s, land, hit) => s.mons.filter((m) => m !== hit && m.hp > 0 && Math.max(Math.abs(m.x - land[0]), Math.abs(m.y - land[1])) === 1);
+  // Every monster a landing reaches but the one leapt at (2026-12-20): a
+  // circle, as a splash is, and nothing behind a wall.
+  const leapAround = (s, land, hit, r) => s.mons.filter((m) => m !== hit && m.hp > 0 && Math.hypot(m.x - land[0], m.y - land[1]) <= r + 0.5 && los(s, land[0], land[1], m.x, m.y));
   function leap(s, k, a, ev) {
     const H = s.hero, sp = spell(s.mastery, k), { land, hit } = leapPath(s, a.x, a.y);
     const far = Math.max(Math.abs(land[0] - H.x), Math.abs(land[1] - H.y));
     if (far) ev.push({ t: 'bolt', from: [H.x, H.y], to: land, color: sp.color });
     H.x = land[0]; H.y = land[1]; s.trading = false;
     pickUp(s, ev);
-    // Who is beside the landing, taken before the strike: a monster the
+    // Who the landing reaches, taken before the strike: a monster the
     // strike kills or splits does not change who the landing meets.
-    const by = sp.around ? leapAround(s, land, hit) : [];
+    const by = sp.around ? leapAround(s, land, hit, sp.aroundR) : [];
+    H.slip = sp.slip;
     // The strike comes before anything sees you land: a sleeper is still
     // asleep, so unaware counts.
     if (hit) strike(s, k, { x: hit.x, y: hit.y }, ev);
     else { H.mp -= castCost(s, k); ev.push({ t: 'good', msg: `You leap through the shadows, ${far} tile${far === 1 ? '' : 's'}.` }); }
-    // The landing (2026-12-20): every other monster beside you takes
+    // The landing (2026-12-20): every other monster it reaches takes
     // `around` of the leap's power, no weakness, armour ignored as the
     // strike's is; a mastery hit for each, as for any monster struck.
-    if (by.length) ev.push({ t: 'splash', at: [H.x, H.y], r: 1, color: sp.color });
+    if (by.length) ev.push({ t: 'splash', at: [H.x, H.y], r: sp.aroundR, color: sp.color });
     const melee = heroD(H).melee, pi = pierceOf(H, sp.school);
     for (const m of by) {
       if (m.hp <= 0) continue;
@@ -2363,6 +2553,10 @@
         s.captive = null; s.rescued = 'miner';
         return [{ t: 'r-rare', msg: '"Is it day?" The miner has been sewing in the dark, for something to do: packs, dozens, out of old ore sacks. "Take one. Take one for everybody. I know the way up from here."' }];
       }
+      if (s.captive && nx === s.captive.x && ny === s.captive.y && s.captive.who === 'master') {
+        s.captive = null; s.rescued = 'master';
+        return [{ t: 'r-rare', msg: '"Is that his work you are wearing? Hm. The hands are right. He never let me teach him the last part." The smith\'s old master puts down a hammer worn thin as a spoon. "Well, he will listen now. I know the way up."' }];
+      }
       if (s.captive && nx === s.captive.x && ny === s.captive.y && s.captive.who === 'alchemist') {
         s.captive = null; s.rescued = 'alchemist';
         return [{ t: 'r-rare', msg: '"Mind the glass." The alchemist steps over the last of the guards without looking down. "They wanted something for the cold in here, and something for the screaming. I can do better than that for you. I will be at the merchant\'s."' }];
@@ -2394,6 +2588,12 @@
       // as over floor, and it stays, a wall to them and not to you. (It
       // broke under you before, a turn, and the gap let them in.)
       else if (veinAt(s, nx, ny)) mine(s, veinAt(s, nx, ny), ev);
+      else if (lodeAt(s, nx, ny)) {
+        if (s.lode.layer >= B.lode.pays.length) return [{ t: 'muted', msg: 'There is no more ore in it.', free: true }];
+        if (waveOn(s)) return [{ t: 'warn', msg: s.lode.wave.in > 0 ? 'Not with that coming up behind you: the next layer can wait.' : 'Not until the last of them is dead.', free: true }];
+        dig(s, ev);
+      }
+      else if (wayAt(s, nx, ny) >= 0) { if (!blast(s, wayAt(s, nx, ny), ev)) return ev; }
       // Into a shut door: it opens, and that is your turn.
       else if (shutAt(s, nx, ny)) { openDoor(s, nx, ny); ev.push({ t: 'muted', msg: 'You push the door open.' }); view(s); }
       else if (wall(s, nx, ny)) return [];
@@ -2438,6 +2638,7 @@
         return ev;
       }
       if (it.hp) H.hp = Math.min(D.hp, H.hp + it.hp);
+      if (it.hp && H.poison) { delete H.poison; ev.push({ t: 'good', msg: 'The poison is gone.' }); }
       if (it.mp) H.mp = Math.min(D.mp, H.mp + it.mp);
       ev.push({ t: 'good', msg: `You drink a ${it.name.toLowerCase()}: ${it.note}. ${H.pack[a.item]} left.` });
     } else if (a.type === 'cast') {
@@ -2475,7 +2676,7 @@
         return ev;
       }
       if (B.spells[k].travel === 'cloud') { cloudCast(s, k, a, ev); endTurn(s, ev); return ev; }
-      const { sp, end, struck: first, mult: firstMult } = flight(s, k, a.x, a.y);
+      const { sp, end, struck: first, mult: firstMult, tiles } = flight(s, k, a.x, a.y);
       let struck = first, mult = firstMult;
       H.mp -= castCost(s, k);
       ev.push({ t: 'bolt', from: [H.x, H.y], to: end, color: sp.color });
@@ -2500,7 +2701,7 @@
       if (grounded) mult = [1 + sp.grounded];
       // Ice Volley: its shards, struck in its own way (volley).
       if (sp.shards) struck = struck.length ? volley(s, sp, struck[0], ev) : [];
-      scorch(s, sp, { x: end[0], y: end[1] }, struck, ev);
+      scorch(s, sp, { x: end[0], y: end[1] }, struck, ev, tiles);
       if (struck.length) {
         if (!sp.shards) struck.forEach((m, i) => {
           const name = MT(m).name;
@@ -2671,7 +2872,8 @@
     // Rounded: ten turns of 1.6 summed to 15.999, which reads "15 / 16".
     H.mp = Math.min(D.mp, +(H.mp + (D.mpRegen + (inFight(s) ? 0 : B.hero.mpRest * D.mp)) * t).toFixed(2));
     // Not from the dead: a wisp's burst can fell you in your own action.
-    if (H.hp > 0) H.hp = Math.min(D.hp, H.hp + D.hpRegen * t);
+    // Nor while poisoned, but for a Toadstone.
+    if (H.hp > 0 && (!H.poison || worn(H, 'toad'))) H.hp = Math.min(D.hp, H.hp + D.hpRegen * t);
     // Utility spells last a number of your actions (paces), not turns.
     for (const [b, v] of Object.entries(H.buffs || {})) {
       if (--v.left > 0) continue;
@@ -2681,10 +2883,13 @@
     s.turn++; s.run.turns++;
     gearCasts(s, ev, t);
     heroFire(s, ev, t);
+    sporeTurn(s, ev, t);
+    lodeTurn(s, ev, t);
     // Rusted armour comes back once nothing is after you.
     if (H.rust && !inFight(s)) { H.rust = +(H.rust - B.monsters.rustMite.rusts.per * t).toFixed(3); if (H.rust <= 0) { delete H.rust; ev.push({ t: 'muted', msg: 'The last of the rust flakes off your armour.' }); } }
     cloudTurn(s, ev, t);
     monsters(s, ev, t);
+    delete H.slip;
     frostAura(s, ev);
     view(s);
     listen(s, ev);
@@ -2701,7 +2906,9 @@
   const rough = (s) => !!s.layout && s.layout !== 'web' && s.layout !== 'cells';
   // The next step of a run, or null where it ends.
   function runStep(s, dx, dy) {
-    const H = s.hero, open = ([a, b]) => !wall(s, H.x + a, H.y + b) && !monAt(s, H.x + a, H.y + b) && !foeIce(s, H.x + a, H.y + b);
+    // Nor into spores, or ground about to go bad.
+    const foul = (x, y) => !!sporeAt(s, x, y) || (s.sprouts || []).some((q) => cheb(q, { x, y }) <= q.r);
+    const H = s.hero, open = ([a, b]) => !wall(s, H.x + a, H.y + b) && !foul(H.x + a, H.y + b) && !monAt(s, H.x + a, H.y + b) && !foeIce(s, H.x + a, H.y + b);
     if (open([dx, dy])) return [dx, dy];
     if (!rough(s) || monAt(s, H.x + dx, H.y + dy)) return null;
     return (dx && dy ? [[dx, 0], [0, dy]] : dx ? [[dx, -1], [dx, 1]] : [[-1, dy], [1, dy]]).find(open) || null;
@@ -2722,12 +2929,15 @@
     if (s.over) return [];
     const H = s.hero, seen = () => !!(s.under && s.under.length) || s.mons.some((m) => seesMon(s, m) && !tooFar(s, m) && (m.awake || euclid(m, H) <= B.sight.rest));
     if (seen()) return [{ t: 'warn', msg: 'Not with something in sight.', free: true }];
+    // Poison is waited out: stopping for it would be a key press a turn, 20
+    // of them. Not below a quarter of your health, and not in a cloud.
+    if (sporeAt(s, H.x, H.y)) return [{ t: 'warn', msg: 'Not in the middle of this.', free: true }];
     const ev = [];
     let n = 0;
     while (n < 500 && !s.over && (H.hp < heroD(H).hp || H.mp < heroD(H).mp)) {
-      const hp = H.hp;
+      const hp = H.hp, sick = !!H.poison, low = heroD(H).hp / 4;
       endTurn(s, ev); n++;
-      if (seen() || H.hp < hp) break;
+      if (seen() || (H.hp < hp && (!sick || H.hp < low)) || (waveOn(s) && s.lode.wave.in <= 0)) break;
     }
     return [{ t: 'muted', msg: `You rest ${n} turn${n === 1 ? '' : 's'}.` }, ...ev.filter((e) => e.t !== 'hit')];
   }
@@ -2763,6 +2973,7 @@
     // one right after the cast. Wearing off first cost Freeze a whole turn.
     kegs(s, ev, t);
     groundSpells(s, ev, t);
+    mouldTurn(s, ev, t);
     for (const m of [...s.mons, ...(s.under || [])]) {
       if (!(m.burns && m.burns.length)) continue;
       m.burnT = (m.burnT || 0) + t;
@@ -2981,6 +3192,12 @@
       if (!had) ev.push({ t: 'bad', msg: `You are chilled: half speed for ${n} move${n === 1 ? '' : 's'}.` });
     }
     if (T.sears && took > 0) setAlight(s, m, dmg, ev);
+    if (T.poisons && took > 0) venom(s, dmg, B.poison.add, m.k, ev);
+    // A rotback's blow shoves you a tile straight back, if there is room.
+    if (T.shoves && took > 0 && H.hp > 0) {
+      const x = H.x + Math.sign(H.x - m.x), y = H.y + Math.sign(H.y - m.y), here = (o) => o && o.x === x && o.y === y;
+      if (!wall(s, x, y) && !monAt(s, x, y) && !iceAt(s, x, y) && !here(s.captive) && !here(s.merchant)) { H.x = x; H.y = y; ev.push({ t: 'bad', msg: 'It shoves you back a tile.' }); view(s); }
+    }
     // A rust mite's bite eats your armour; with none, there is nothing to.
     if (T.rusts && took > 0 && kit(H).armour > 0) {
       // An Oiled Shield: half as fast, and half as deep.
@@ -3127,6 +3344,34 @@
     }
   }
 
+  // ---- the Sporemother (balance.js) ----
+  // The mark costs her nothing; the call and the lash are her action. None
+  // of it waits for you to come near: she sees you, or she heals.
+  function motherTurn(s, m, ev, { near, clearLine, open, name }) {
+    const T = MT(m), M = T.mother, H = s.hero;
+    if (m.rotT == null) { m.rotT = 2; m.callT = 2; }
+    m.away = clearLine ? 0 : (m.away || 0) + 1;
+    if (m.away > M.lose && m.hp < m.max) {
+      if (m.away === M.lose + 1) ev.push({ t: 'warn', msg: `Out of your sight, the ${T.name} is closing her wounds.` });
+      m.hp = Math.min(m.max, m.hp + Math.round(m.max * M.mends));
+    }
+    if (!(m.rotT > 0) && clearLine) { m.rotT = M.rot; sprout(s, M, m.k); ev.push({ t: 'bad', msg: `${name} sighs, and the ground round you starts to grow: get off it!` }); }
+    if (!(m.callT > 0)) {
+      m.callT = M.call;
+      const room = M.max - s.mons.filter((o) => o.planted === m.id).length, at = [];
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) if (open(m.x + dx, m.y + dy) && los(s, m.x, m.y, m.x + dx, m.y + dy)) at.push([m.x + dx, m.y + dy]);
+      let n = 0;
+      for (; n < Math.min(M.n, room) && at.length; n++) {
+        const [x, y] = at.splice(Math.floor(s.rand() * at.length), 1)[0], o = mon(M.k, x, y, s.depth);
+        Object.assign(o, { awake: true, fresh: true, xp: 0, gold: 0, planted: m.id }); s.mons.push(o);
+      }
+      if (n) { ev.push({ t: 'warn', msg: `${name} shakes, and ${n === 1 ? 'something drops' : `${n} things drop`} off her and get${n === 1 ? 's' : ''} up.` }); return; }
+    }
+    if (near && !(m.lashT > 0)) { m.lashT = M.lash; hitHero(s, m, m.dmg, 'lashes', ev); }
+  }
+
+  // A tile with rock on two opposite sides: a doorway, or a hall.
+  const narrow = (s, m) => (wall(s, m.x - 1, m.y) && wall(s, m.x + 1, m.y)) || (wall(s, m.x, m.y - 1) && wall(s, m.x, m.y + 1));
   function monTurn(s, m, d, ev) {
     const T = MT(m), H = s.hero, near = cheb(m, H) === 1;
     const name = seesMon(s, m) ? `The ${T.name}` : 'Something';
@@ -3155,7 +3400,7 @@
       else if (seesMon(s, m)) ev.push({ t: 'muted', msg: `${name} hacks at the ice.` });
     };
     // Cooldowns, counted in the monster's own actions.
-    for (const c of ['wardT', 'chargeT', 'breathT', 'leapT', 'gustT', 'plantT', 'kegT', 'keysT', 'openT', 'markT', 'iceT', 'blinkT']) if (m[c] > 0) m[c]--;
+    for (const c of ['wardT', 'chargeT', 'breathT', 'leapT', 'gustT', 'plantT', 'kegT', 'keysT', 'openT', 'markT', 'iceT', 'blinkT', 'spitT', 'tendT', 'rotT', 'callT', 'lashT']) if (m[c] > 0) m[c]--;
     // A shifting elemental's next element, after so many actions in this.
     if (T.shifts) {
       const E = B.elements.types;
@@ -3163,7 +3408,27 @@
       m.shiftT = (m.shiftT == null ? T.shifts.every : m.shiftT) - 1;
     }
     if (T.casts) { castTurn(s, m, d, ev); return; }
+    if (T.mother) { motherTurn(s, m, ev, { near, clearLine, open, name }); return; }
     const inReach = T.range && euclid(m, H) <= T.range + 0.5 && clearLine;
+    // The spitter's spores, and the puffcap's: on the tile you stand on.
+    if (T.spits && !(m.spitT > 0) && inReach) {
+      m.spitT = T.spits.every; sprout(s, T.spits, m.k);
+      ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color }, { t: 'bad', msg: `${name} ${T.fixed ? 'puffs up' : 'spits'}, and the ground under you starts to grow: step away!` });
+      return;
+    }
+    if (T.fixed && T.spits) return;
+    // The rot tender: the nearest dead sporeling, up again.
+    if (T.tends) {
+      if (m.tendT == null) m.tendT = T.tends.every - 1;
+      const q = !(m.tendT > 0) && (s.husks || []).filter((o) => euclid(o, m) <= T.tends.range + 0.5 && open(o.x, o.y)).sort((a, b) => euclid(a, m) - euclid(b, m))[0];
+      if (q) {
+        m.tendT = T.tends.every; s.husks = s.husks.filter((o) => o !== q);
+        const o = mon(T.tends.k, q.x, q.y, s.depth, s.dungeon);
+        Object.assign(o, { awake: true, fresh: true, xp: 0, gold: 0, free: true, wave: q.wave || !!m.wave }); s.mons.push(o);
+        if (seesMon(s, m) || seesMon(s, o)) ev.push({ t: 'bolt', from: [m.x, m.y], to: [q.x, q.y], color: T.color }, { t: 'warn', msg: `${name} hums, and a dead sporeling gets up.` });
+        return;
+      }
+    }
     // The flame adept's mark: no damage, and nothing to dodge.
     if (T.kindles && !(m.markT > 0) && inReach && !(H.buffs && H.buffs.kindled)) {
       m.markT = T.kindles.every; (H.buffs = H.buffs || {}).kindled = { left: T.kindles.moves, x: T.kindles.x };
@@ -3267,7 +3532,7 @@
     }
     // The sapper's keg: at the tile beside you on its side.
     if (T.keg && !(m.kegT > 0) && cheb(m, H) >= 3 && euclid(m, H) <= T.range + 0.5 && clearLine) {
-      const p = line(H.x, H.y, m.x, m.y)[1], [x, y] = wall(s, ...p) ? [H.x, H.y] : p;
+      const p = path(s, H.x, H.y, m.x, m.y)[1], [x, y] = wall(s, ...p) ? [H.x, H.y] : p;
       m.kegT = T.keg.every;
       (s.kegs = s.kegs || []).push({ x, y, left: T.keg.fuse, dmg: m.dmg, hp: m.max, by: m.k });
       ev.push({ t: 'arrow', from: [m.x, m.y], to: [x, y] }, { t: 'bad', msg: `${name} lobs a keg beside you, its fuse lit: step away!` });
@@ -3280,7 +3545,7 @@
       ev.push({ t: 'bolt', from: [m.x, m.y], to: [H.x, H.y], color: T.color });
       if (hit(Math.round(m.dmg * (T.gust.x || 1)), T.gust.chain ? 'throws its chain at' : 'buffets') && H.hp > 0) {
         let k = 0;
-        for (const [x, y] of line(H.x, H.y, m.x, m.y).slice(1, -1)) {
+        for (const [x, y] of path(s, H.x, H.y, m.x, m.y).slice(1, -1)) {
           if (k >= T.gust.pull || !open(x, y)) break;
           H.x = x; H.y = y; k++;
         }
@@ -3333,6 +3598,8 @@
       // The fire imp: a shot, then a step away from one who is close.
       if (T.skirmish && m.shot && !held && euclid(m, H) <= T.skirmish + 0.5 && step(s, m, d, (v, bv) => v > bv)) { m.shot = false; return; }
       if (euclid(m, H) <= T.range + 0.5 && los(s, m.x, m.y, H.x, H.y)) {
+        // Out of the doorway first, or what is behind it can't come.
+        if (T.clears && !held && cheb(m, H) > 2 && narrow(s, m) && step(s, m, d, (v, bv) => v < bv)) return;
         // The crossbow: a hard shot, then an action to load.
         if (T.reload && m.spent) { m.spent = false; if (seesMon(s, m)) ev.push({ t: 'muted', msg: `${name} winds the crossbow.` }); return; }
         if (T.reload) m.spent = true;
@@ -3431,6 +3698,7 @@
 
   const R = {
     shutAt, doorAt, openDoor, listen, packOf, placePack, heirlooms, heirPrice, RANK, DG, tooFar,
+    path, sporeAt, lodeAt, wayAt, waveOn, whence, canSign, startSign,
     packRun, unpackRun, saveFile, readSaveFile, foeIce, rng, line, los, wall, monAt, dist, euclid, cheb, sees, SPELLS, spell, grow, shrink, costCap, capOf, flight,
     setUps, setSack, bagMax, veinAt, upLv, upPrice, learnX, keepShare, lastX, coneTiles, heartOf, thriftOf, heatOf, burnLeft, iceShards, armsOf, frostAura,
     hitsFor, earned, byHits, fitMastery, costOf, placedIn, freePoints, nextAt, inherit, kit, armourK, armourCut, afterArmour, castCost, priceOf, buy,

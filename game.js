@@ -277,9 +277,11 @@
     else if (!s.rooms.some((o) => o.lit)) bits.push('Every room here is dark.');
     if (s.merchant) bits.push('A merchant keeps shop on this level.');
     if (s.waystone) bits.push('A waystone stands somewhere on this level.');
+    if (s.lode) bits.push('Old workings: there is a lode somewhere on this level.');
     if (s.captive && s.captive.who === 'smith') bits.push('Somewhere on this level, hammering: they keep the smith here.');
     else if (s.captive && s.captive.who === 'miner') bits.push('Somewhere on this level, a light that is not theirs: a lost miner.');
     else if (s.captive && s.captive.who === 'alchemist') bits.push('Glass clinks somewhere on this level, behind a door: they keep the alchemist here, and not alone.');
+    else if (s.captive && s.captive.who === 'master') bits.push('Somewhere on this level, one hammer, very patient: somebody has been down here a long time.');
     else if (s.captive) bits.push('The bottom. The lost merchant is down here somewhere.');
     else if (s.bossAt && !s.portal) bits.push('The bottom. Something old is waiting here.');
     else if (s.portal) bits.push('The bottom: somewhere here is a portal to town.');
@@ -389,7 +391,7 @@
   // and the Cave of Abyss opens.
   function toTown(how) {
     const H = s.hero, D = R.heroD(H);
-    H.hp = D.hp; H.mp = D.mp; delete H.burn; delete H.rust; delete H.boons; delete H.wards; delete H.riposte; delete H.mirror; s.go = null; s.trading = false;
+    H.hp = D.hp; H.mp = D.mp; delete H.burn; delete H.poison; delete H.rust; delete H.boons; delete H.wards; delete H.riposte; delete H.mirror; s.go = null; s.trading = false;
     const first = how === 'portal' && s.dungeon === 'trial' && !quests.conquer;
     if (first) quests.conquer = true;
     camp = true; sheet = false; page = 'dungeons'; target = null;
@@ -420,6 +422,7 @@
       if (opens.length) say([{ t: 'r-rare', msg: `He has work for your line, too: ${opens.join(', ')} (the Quests and Dungeons pages).` }]);
     }
     if (d === 'mines') say([{ t: 'r-rare', msg: `The smith keeps his word: a bigger chest. ${B.items.heirloom.mines.length} more heirloom places are for sale on the Items page.` }]);
+    if (d === 'lowerMines') say([{ t: 'r-rare', msg: `Under her there is ore, and under the ore a lamp, very old, still a quarter full. ${rescued('master') ? 'You take it home. "Mine," says the smith\'s old master, and will not say more.' : 'Somebody was here before you, and did not go back up this way.'}` }]);
     if (d === 'eastWing') say([{ t: 'r-rare', msg: `On his ring, among a hundred others, the key to a cabinet: ${rescued('alchemist') ? 'the alchemist\'s own' : 'an alchemist\'s, by the smell of it'}. ${rescued('alchemist') ? 'There' : 'Once they are free, there'} is a ${B.shop.wardAll.name.toLowerCase()} at the merchant's.` }]);
     if (d === 'throne') say([{ t: 'r-rare', msg: 'The light goes out of the pillars one by one. "Then it is nobody\'s," says the Loremaster, when you tell it in town. "What it knew, I mean. The deep books, the ones I never dared to finish. Give me time."' }]);
     say([{ t: 'r-rare', msg: `${D.name} is conquered.` }]);
@@ -505,12 +508,22 @@
     ingots -= cost; R.startReforge(Math.random, it, a);
     gearMsg(`The smith reworks the ${affixLine(a, it.affixes.find((x) => x.a === a).v)} on ${R.called(it)} (${cost} ingots, ${ingots} kept). Pick what it becomes.`);
   }
+  // An epic's signature (the Lower Mines): once the smith's old master is
+  // home. Paid and answered as a reforge is.
+  const sigLine = (o) => { const k = o.school + { lv: 'Lv', thrift: 'Thrift', drain: 'Drain', pierce: 'Pierce' }[o.k]; return MOD.find(([m]) => m === k)[1](B.items.signatures[o.k].v); };
+  function signI(ref) {
+    const { it } = itemOf(ref), cost = B.items.forge.sign;
+    if (!forgeOpen() || !rescued('master') || !R.canSign(it)) return;
+    if (ingots < cost) { say([{ t: 'warn', msg: `Changing a signature takes ${cost} ingots; you have ${ingots}.` }]); draw(); return; }
+    ingots -= cost; R.startSign(Math.random, it);
+    gearMsg(`The old master reads what is written in ${R.called(it)}, and shows the smith how it is done (${cost} ingots, ${ingots} kept). Pick what it becomes.`);
+  }
   function takeReforgeI(v) {
     const [ref, n] = v.split('|'), { it, where } = itemOf(ref);
     if (!forgeOpen() || !it || !it.reforge) return;
-    const o = it.reforge.offers[+n];
+    const o = it.reforge.offers[+n], sig = it.reforge.a === 'sig';
     if (where === 'worn') R.withMax(s.hero, () => R.takeReforge(it, +n)); else R.takeReforge(it, +n);
-    gearMsg(o ? `${R.called(it, true)} now has ${affixLine(o.a, o.v)}.` : `${R.called(it, true)} keeps what it had.`);
+    gearMsg(o ? `${R.called(it, true)} now has ${sig ? sigLine(o) : affixLine(o.a, o.v)}.` : `${R.called(it, true)} keeps what it had.`);
   }
   // Reshape (2026-12-24): a weapon or off-hand made into another kind. A
   // worn orb becoming a shield takes its mana with it: withMax.
@@ -655,7 +668,7 @@
     if (d < 0 ? canEdit() && R.shrink(mastery, k, a) : R.grow(mastery, k, a)) { save(); draw(); }
   }
   // ---- the guide (guide.js) ----
-  const deeds = () => ({ conquer: !!quests.conquer, shadow: !!(quests.books && quests.books.includes('assassination')), smith: rescued('smith'), lore: rescued('loremaster'), mines: dungeonOpen('mines'), prison: dungeonOpen('eastWing'), throne: dungeonOpen('throne'), alchemist: rescued('alchemist') });
+  const deeds = () => ({ conquer: !!quests.conquer, shadow: !!(quests.books && quests.books.includes('assassination')), smith: rescued('smith'), lore: rescued('loremaster'), mines: dungeonOpen('mines'), prison: dungeonOpen('eastWing'), throne: dungeonOpen('throne'), alchemist: rescued('alchemist'), lower: dungeonOpen('lowerMines'), master: rescued('master') });
   // A part of the game just opened: its card, once (Tom, 2026-12-22: the
   // log said the smith was free and never that he has a forge). Asked at
   // every draw, so it waits out whatever is in the way (another dialog, a
@@ -721,6 +734,7 @@
       quests.rescued = { ...(quests.rescued || {}), [who]: true };
       if (who === 'smith') say([{ t: 'r-rare', msg: 'The Blacksmith is free, and sets up his forge in town.' }]);
       if (who === 'miner') { packs(); say([{ t: 'r-rare', msg: `Your bag holds ${R.bagMax()} now, and so will every heir's.` }]); }
+      if (who === 'master') say([{ t: 'r-rare', msg: 'The smith\'s old master is home, and has already moved the anvil. The forge can change an epic\'s signature now.' }]);
       if (who === 'alchemist') say([{ t: 'r-rare', msg: 'The alchemist is free, and sets out their bottles beside the merchant\'s wares.' }]);
     }
     // Ore, and what a boss leaves: the line's at once, like experience.
@@ -978,6 +992,7 @@
       case 'salvage': salvageI(+v); break;
       case 'reforge': reforgeI(v); break;
       case 'retake': takeReforgeI(v); break;
+      case 'sign': signI(v); break;
       case 'reshape': reshapeI(v); break;
       case 'devArt': devArt(v); break;
       case 'book': { const [c, t] = v.split(':'); buyBook(c, +t || 1); break; }
@@ -1163,9 +1178,48 @@
       cx.fillStyle = s.vis[i] ? '#f0a860' : '#8a6848';
       for (const [dx, dy, r] of [[0.3, 0.35, 3], [0.65, 0.3, 2.5], [0.5, 0.7, 3.5]]) { cx.beginPath(); cx.arc((v.x + dx) * T, (v.y + dy) * T, r, 0, 7); cx.fill(); }
     }
+    // A lode (the Lower Mines): richer than a vein, a spot fewer for each
+    // layer gone; and its three shafts, black holes in the wall. With a wave
+    // on its way up, each shows whose it is and how many turns are left.
+    if (s.lode) {
+      const L = s.lode, i = L.y * s.w + L.x, v = s.vis[i], left = B.lode.pays.length - L.layer;
+      if (s.seen[i] && left) {
+        cx.fillStyle = v ? '#5a3a20' : '#40332a'; cx.fillRect(L.x * T, L.y * T, T, T);
+        cx.fillStyle = v ? '#ffc070' : '#9a7650';
+        for (const [dx, dy, r] of [[0.5, 0.5, 4], [0.24, 0.26, 3], [0.76, 0.28, 3], [0.26, 0.76, 3], [0.76, 0.74, 3]].slice(0, left)) { cx.beginPath(); cx.arc((L.x + dx) * T, (L.y + dy) * T, r, 0, 7); cx.fill(); }
+      }
+      L.ways.forEach((p, n) => {
+        const j = p.y * s.w + p.x, W = L.wave;
+        if (!s.seen[j] && !(W && s.seen[p.fy * s.w + p.fx])) return;
+        cx.fillStyle = '#050507'; cx.fillRect(p.x * T + 2, p.y * T + 2, T - 4, T - 4);
+        cx.strokeStyle = s.vis[j] ? '#8a7258' : '#584a3c'; cx.strokeRect(p.x * T + 2.5, p.y * T + 2.5, T - 5, T - 5);
+        const shut = W && W.groups.some((g) => g.shut === n), up = W && W.groups.filter((g) => g.way === n && g.left.length).sort((a, b) => a.late - b.late)[0];
+        cx.textAlign = 'center'; cx.textBaseline = 'middle';
+        if (shut && !up) { cx.fillStyle = '#7a6a58'; for (const [dx, dy] of [[0.35, 0.65], [0.62, 0.6], [0.5, 0.38]]) { cx.beginPath(); cx.arc((p.x + dx) * T, (p.y + dy) * T, 4, 0, 7); cx.fill(); } return; }
+        if (!up) return;
+        const G = B.lode.groups[up.k], n1 = Math.max(0, Math.ceil(W.in + up.late - 1e-9));
+        cx.strokeStyle = G.color; cx.lineWidth = 2; cx.strokeRect(p.x * T + 1, p.y * T + 1, T - 2, T - 2); cx.lineWidth = 1;
+        cx.fillStyle = G.color; cx.font = 'bold 15px monospace'; cx.fillText(n1 ? String(n1) : '!', C(p.x), C(p.y) + 1);
+      });
+    }
+    // Spores: a green haze, thinner as it goes. Your own mould, violet.
+    for (const [list, a, b] of [[s.spore, '150,220,90', '60,90,40'], [s.mould, '200,150,255', '80,60,100']]) for (const f of list || []) {
+      const i = f.y * s.w + f.x;
+      if (!s.seen[i]) continue;
+      cx.fillStyle = s.vis[i] ? `rgba(${a},${0.18 + 0.05 * Math.min(5, f.left)})` : `rgba(${b},.3)`; cx.fillRect(f.x * T + 1, f.y * T + 1, T - 2, T - 2);
+      if (!s.vis[i]) continue;
+      cx.fillStyle = `rgba(${a},.8)`;
+      for (const [dx, dy] of [[0.28, 0.35], [0.7, 0.28], [0.5, 0.72]]) { cx.beginPath(); cx.arc((f.x + dx) * T, (f.y + dy) * T, 1.7, 0, 7); cx.fill(); }
+    }
+    // Dead sporelings, while a tender you can see could have one up again.
+    if ((s.husks || []).length && s.mons.some((m) => R.MT(m).tends && m.awake && R.seesMon(s, m))) for (const q of s.husks) {
+      if (!s.vis[q.y * s.w + q.x]) continue;
+      cx.fillStyle = 'rgba(224,168,224,.55)'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = 'bold 13px monospace'; cx.fillText('x', C(q.x), C(q.y) + 1);
+    }
     // Ground about to go: a keg with its fuse lit, and the cracks where
     // something is coming up. The number is the turns left.
-    const doomed = [...(s.kegs || []).map((k) => [k, R.MT({ k: k.by }).keg.radius, k.left, 'o', '255,190,70']), ...(s.under || []).filter((m) => m.mark).map((m) => [m.mark, R.MT(m).dives.radius, m.under, '', '255,90,70'])];
+    const doomed = [...(s.kegs || []).map((k) => [k, R.MT({ k: k.by }).keg.radius, k.left, 'o', '255,190,70']), ...(s.under || []).filter((m) => m.mark).map((m) => [m.mark, R.MT(m).dives.radius, m.under, '', '255,90,70']),
+      ...(s.sprouts || []).map((q) => [q, q.r, q.left, '', '190,240,110'])];
     for (const [c, r, left, ch, col] of doomed) {
       cx.fillStyle = `rgba(${col},.28)`; cx.strokeStyle = `rgba(${col},.9)`;
       for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (!R.wall(s, c.x + dx, c.y + dy)) cx.fillRect((c.x + dx) * T + 1, (c.y + dy) * T + 1, T - 2, T - 2);
@@ -1240,7 +1294,7 @@
         : l.pot === 'map' ? [[l.x, l.y], '?', '#e0c890', '#6e6450'] : [[l.x, l.y], '!', B.shop[l.pot].hp ? '#e05a4a' : '#5a80e0', '#5a5e6a']),
       ...(s.merchant ? [[[s.merchant.x, s.merchant.y], 'M', '#7ce0a0', '#3e7050']] : []),
       // Test 14: the captive merchant, and the waystone.
-      ...(s.captive && s.captive.who === 'alchemist' ? [[[s.captive.x, s.captive.y], 'A', '#a0f0b8', '#4e7859']] : s.captive && s.captive.who === 'miner' ? [[[s.captive.x, s.captive.y], 'N', '#ffd890', '#80704a']] : s.captive ? [[[s.captive.x, s.captive.y], s.captive.who === 'smith' ? 'F' : 'M', s.captive.who === 'smith' ? '#ffb060' : '#7ce0a0', s.captive.who === 'smith' ? '#80583a' : '#3e7050']] : []),
+      ...(s.captive && s.captive.who === 'alchemist' ? [[[s.captive.x, s.captive.y], 'A', '#a0f0b8', '#4e7859']] : s.captive && s.captive.who === 'miner' ? [[[s.captive.x, s.captive.y], 'N', '#ffd890', '#80704a']] : s.captive ? [[[s.captive.x, s.captive.y], ['smith', 'master'].includes(s.captive.who) ? 'F' : 'M', ['smith', 'master'].includes(s.captive.who) ? '#ffb060' : '#7ce0a0', ['smith', 'master'].includes(s.captive.who) ? '#80583a' : '#3e7050']] : []),
       ...(s.waystone ? [[s.waystone, '*', '#5ce0d0', '#2e7068']] : []),
       ...(s.shrine ? [[[s.shrine.x, s.shrine.y], '+', '#ffc8f4', '#80647c']] : [])];
     for (const [st, ch, on, off, always] of marks) {
@@ -1412,7 +1466,7 @@
     fireHeart: 'Fire spells cost less and do more damage while it lasts: the hits, and so the burns they set. The cut joins gear\'s Thrift, never past 90%. Burns already running stay as they were.',
     lightning: `Strikes every monster on its line, at full damage, to the end of its range; walls stop it. Grounded: a bolt that strikes only one monster puts all its charge into it, +${Math.round(B.spells.lightning.grounded * 100)}%. ${Math.round(B.storm.shock * 100)}% shock on each.`,
     tailwind: 'A step costs half a turn; casting and fighting do not change. A share of arrows and hexers\' bolts goes astray.',
-    leap: 'Leaps in a straight line toward the tile you aim at, as far as its range, and strikes the first monster it meets, as Exploit does: weaknesses add to the hit, armour is ignored. Walls, ice and monsters stop it; it never passes one. With nothing to strike it only moves you. It lands before a sleeper notices you, so the strike counts it unaware. Landing, every other monster beside you takes half its power (no weakness, armour ignored).',
+    leap: 'Leaps in a straight line toward the tile you aim at, as far as its range, and strikes the first monster it meets, as Exploit does: weaknesses add to the hit, armour is ignored. Walls, ice and monsters stop it; it never passes one. With nothing to strike it only moves you. It lands before a sleeper notices you, so the strike counts it unaware. Landing, every other monster within 2 tiles takes half its power (no weakness, armour ignored). Until your next action you dodge 25% more, arrows too (50% at most in all, and none in plate).',
     counter: 'While it lasts, every melee blow you dodge from a monster beside you is struck back, armour ignored. It adds no dodge of its own: Dexterity and Stalk decide how often. Arrows are not answered.',
     bridge: 'Strength counts as at least this share of your Intelligence, and Intelligence of your Strength, gear included: put your points and gear in one and both your weapon and your spells use it. The price is part of your mana pool, held back until it lapses; nothing is spent to cast it.',
     cloud: `A cloud over a tile you can see (your own included): each turn it strikes up to ${B.spells.cloud.strikes} different monsters under it (radius ${B.spells.cloud.radius}, 21 tiles), at random, once each, while you cast something else: a lone monster takes one strike a turn. One at a time: casting again moves it and renews it. No shock.`,
@@ -1555,6 +1609,13 @@
       if (king && king.slack > 0) on.push(`<div style="color:#70f090">The Maelstrom is spent: x${R.MT(king).casts.open} damage · <b>${n(king.slack)}</b></div>`);
     }
     if (H.burn && !camp) on.push(`<div style="color:${B.spells.fireball.color}">Burning: ${H.burn.per} a turn${K.burnX ? `, your damage +${pct(K.burnX)}` : ''} · <b>${H.burn.left}</b></div>`);
+    if (H.poison && !camp) on.push(`<div style="color:${B.monsters.spitter.color}">Poisoned: ${H.poison.per} a turn, ${K.toad ? 'health still comes back' : 'no health comes back'} · <b>${Math.max(1, Math.ceil(H.poison.left - 1e-9))}</b></div>`);
+    if (!camp && !s.over && R.waveOn(s)) {
+      const L = s.lode, W = L.wave, near = Math.ceil(W.in - 1e-9);
+      for (const g of W.groups) if (g.left.length) { const G = B.lode.groups[g.k], n = Math.max(0, Math.ceil(W.in + g.late - 1e-9)); on.push(`<div style="color:${G.color}">${G.name[0].toUpperCase()}${G.name.slice(1)}, ${R.whence(H, L.ways[g.way])} shaft · <b>${n || 'now'}</b></div>`); }
+      if (near > 0) on.push(`<div style="color:#ffbe46">${W.powder ? 'One charge of powder: walk into a shaft to bring it down' : 'The powder is spent'}</div>`);
+      const m = s.mons.filter((o) => o.wave).length; if (near <= 0 && m) on.push(`<div class="muted">Still up: <b>${m}</b></div>`);
+    }
     if (H.rust && !camp) on.push(`<div style="color:${B.monsters.rustMite.color}">Rusted: ${Math.round(H.rust * 100)}% of your armour gone, back once nothing is after you</div>`);
     if (s.under && s.under.length && !camp) on.push(`<div style="color:#ff8a70">${s.under.some((m) => m.mark) ? 'The ground is cracking: be elsewhere' : 'Something is under the floor'} · <b>${Math.max(1, Math.ceil(Math.min(...s.under.map((m) => m.under)) - 1e-9))}</b></div>`);
     $('buffs').view = on.join('');
@@ -1579,6 +1640,9 @@
       // The fallen's pack shows wherever it is, seen or not.
       const seenHere = s.seen[hover.y * s.w + hover.x];
       const here = (s.loot || []).filter((l) => l.x === hover.x && l.y === hover.y && (seenHere || l.pack));
+      const L = s.lode, w = L && seenHere ? R.wayAt(s, hover.x, hover.y) : -1;
+      if (seenHere && R.lodeAt(s, hover.x, hover.y)) tip = `<div class="card" style="border-color:#ffc07088"><b style="color:#ffc070">Lode</b> <span class="muted small">${B.lode.pays.length - L.layer} of ${B.lode.pays.length} layers left</span><div class="small muted">${L.layer < B.lode.pays.length ? `Walk into it: ${L.left} turns to the next layer, worth ${B.lode.pays[L.layer]} ingot${B.lode.pays[L.layer] > 1 ? 's' : ''}. Each layer brings about ${B.lode.waves[L.layer]} monsters up the shafts, ${B.lode.warn} turns after. Stop after any, and keep what you have.` : 'Empty.'}</div></div>`;
+      if (w >= 0) { const g = L.wave && L.wave.groups.find((q) => q.way === w && q.left.length); tip = `<div class="card" style="border-color:#8a7258"><b>Old shaft</b><div class="small muted">${!g ? 'Quiet. Digging in the lode brings things up it.' : `Coming up it: <span style="color:${B.lode.groups[g.k].color}">${B.lode.groups[g.k].name}</span> (${g.left.map((k) => B.monsters[k].name.toLowerCase()).filter((k, i, a) => a.indexOf(k) === i).join(', ')}), ${g.left.length}.${L.wave.powder && L.wave.in > 0 ? ` Walk into it to bring it down: they come about ${B.lode.late} turns late, by another.` : ''}`}</div></div>`; }
       if (here.length) tip = here.map((l) => l.pack
         ? `<div class="card" style="border-color:#ff9a4a88"><b style="color:#ff9a4a">${l.pack.owner}'s pack</b><div class="small muted">Walk onto it to reclaim it.${l.pack.gold ? ` ${l.pack.gold} gold.` : ''}</div></div>${l.pack.item ? itemCardHtml(l.pack.item, true) : ''}`
         : l.item ? itemCardHtml(l.item, true) : `<div class="card"><b>${B.shop[l.pot].name}</b></div>`).join('');
@@ -1755,6 +1819,8 @@
     burnX: (v) => `+${pct(v)} damage while you are burning`,
     stride: (v) => `Your first step after a spell or skill takes half a turn, once every ${v} turns`,
     patienceX: (v) => `In a fight, each turn you neither move nor attack: +${pct(v)} on your next hit, up to ${pct(v * B.items.artifacts.patienceMax)}`,
+    rootX: (v) => `What you kill leaves mould on the 3×3 round it for 3 turns: ${pct(v)} of its health in damage a turn to every monster there`,
+    toad: () => 'Your health comes back even while you are poisoned',
     rustCut: (v) => `Rust eats ${v === 0.5 ? 'half as much' : `${pct(v)} less`} of your armour`,
   };
   const MOD = [
@@ -2004,13 +2070,15 @@
         reward: `Five more heirloom places, bought with experience (${B.items.heirloom.smith.join(', ')}), and his forge in town: reforge the affixes of a rare, an epic or an Artifact, make a weapon or off-hand into another kind, and break epics into the ingots it takes.` });
       else if (who === 'alchemist') q.push({ done: rescued('alchemist'), name: 'Free the alchemist', what: `Held in a den on depth ${dp} of the ${D.name}, with its guards asleep all round. There is a door on either side.`,
         reward: `Potions in town that raise your fire, cold or storm resistance by ${Math.round(B.shop.wardFire.resist * 100)}% for as long as you stay on a floor.` });
+      else if (who === 'master') q.push({ done: rescued('master'), name: 'Find the smith\'s old master', what: `Went down into the ${D.name} nineteen years ago to look at the ore. Somebody is still hammering on depth ${dp}.`,
+        reward: `The last part of the smith's trade: change the signature of an epic at his forge, ${B.items.forge.sign} ingots a try.` });
       else if (who === 'miner') q.push({ done: rescued('miner'), name: 'Find the lost miner', what: `The smith knew a crew who never came up from the ${D.name}. One of them left a light on depth ${dp}.`,
         reward: `Bigger packs for every hero of your line: ${B.items.bag + B.items.sack} places in the bag, not ${B.items.bag}.` });
       const he = bossT.they || 'he', El = D.bossDrop && D.bossDrop !== 'any' && B.schools[D.bossDrop].name.toLowerCase();
-      q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.casts ? 'It fights with your own spells, in the order you would cast them: see what is coming, and don\'t be there; ' : bossT.throws ? `${he[0].toUpperCase() + he.slice(1)} hurls fire as far as ${bossT.throws} tiles, so running won't help: use walls; ` : bossT.dives ? `${he[0].toUpperCase() + he.slice(1)} spends half the fight under the floor, where nothing reaches ${he === 'it' ? 'it' : 'them'}, and comes up under you: strike while you can, and get off cracked ground; ` : bossT.opens ? `His room has four cells in it, and he opens them on you one after another. Open them yourself first, or be quick; ` : bossT.leap ? `${he[0].toUpperCase() + he.slice(1)} leaps to you from ${bossT.leap.range} tiles away and strikes as he lands, so distance won't help for long; ` : bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${bossT.opens ? 'he notices late.' : `${he} does not wait alone.`}`,
+      q.push({ done: cleared(d), name: `Conquer the ${D.name}`, what: `${D.quest ? `${D.quest} ` : ''}Kill the ${bossT.name} on depth ${D.bottom}, its bottom. ${bossT.casts ? 'It fights with your own spells, in the order you would cast them: see what is coming, and don\'t be there; ' : bossT.throws ? `${he[0].toUpperCase() + he.slice(1)} hurls fire as far as ${bossT.throws} tiles, so running won't help: use walls; ` : bossT.mother ? 'She never moves and never has to: the ground round you goes bad, and what drops off her walks. Keep her in sight, or she heals; ' : bossT.dives ? `${he[0].toUpperCase() + he.slice(1)} spends half the fight under the floor, where nothing reaches ${he === 'it' ? 'it' : 'them'}, and comes up under you: strike while you can, and get off cracked ground; ` : bossT.opens ? `His room has four cells in it, and he opens them on you one after another. Open them yourself first, or be quick; ` : bossT.leap ? `${he[0].toUpperCase() + he.slice(1)} leaps to you from ${bossT.leap.range} tiles away and strikes as he lands, so distance won't help for long; ` : bossT.speed < 1 ? `${he[0].toUpperCase() + he.slice(1)} is slow enough to outrun, and hits very hard; ` : ''}${bossT.opens ? 'he notices late.' : bossT.mother ? 'fire burns the spores away.' : `${he} does not wait alone.`}`,
         reward: D.prize ? `${S ? S.book : 'A book'}: a taboo school, sold nowhere. The way out opens where he falls.` : D.frees === 'loremaster' ? 'The Loremaster, freed: books, and what your line was never told. The way out opens where he falls.'
           : D.bossDrop === 'any' ? `Every time ${he} falls, a piece against one of the three elements: resistance on a rare, or Pierce on an epic. The way out opens where ${he} falls.`
-          : D.bossDrop ? `Every time ${he} falls, a piece against the ${El}: ${El} resistance on a rare, or ${El} Pierce on an epic. The way out opens where ${he} falls.` : d === 'mines' ? `${B.items.heirloom.mines.length} more heirloom places, bought with experience (${B.items.heirloom.mines.join(', ')}). ${D.bossIngots} ingots every time ${he} falls. The way out opens where ${he} falls.` : d === 'eastWing' ? `The key to the alchemist's cabinet: a potion for all three elements at once, sold in town once they are free. The way out opens where ${he} falls.` : `The way out opens where ${he} falls.` });
+          : D.bossDrop ? `Every time ${he} falls, a piece against the ${El}: ${El} resistance on a rare, or ${El} Pierce on an epic. The way out opens where ${he} falls.` : d === 'lowerMines' ? `${D.bossIngots} ingots every time ${he} falls. The way out opens where ${he} falls.` : d === 'mines' ? `${B.items.heirloom.mines.length} more heirloom places, bought with experience (${B.items.heirloom.mines.join(', ')}). ${D.bossIngots} ingots every time ${he} falls. The way out opens where ${he} falls.` : d === 'eastWing' ? `The key to the alchemist's cabinet: a potion for all three elements at once, sold in town once they are free. The way out opens where ${he} falls.` : `The way out opens where ${he} falls.` });
     }
     if (pack) {
       const T = B.monsters[pack.killer], P = pack;
@@ -2200,6 +2268,8 @@
       const can = R.slotAffixes(it), slot = SLOTWORD[it.slot] || it.slot, gone = (a) => !can.includes(a);
       const lacks = can.filter((a) => !it.affixes.some((x) => x.a === a)).map(affixName);
       const lost = (a) => `⚠ A ${slot} no longer rolls ${affixName(a)}: reforged into anything else, it cannot come back.`;
+      if (it.reforge && it.reforge.a === 'sig') return head + `<div class="small" style="margin:2px 0 6px 12px">In place of <b>${sigLine(it.sig)}</b>:<br>`
+        + it.reforge.offers.map((o, n) => `<button data-do="retake" data-v="${ref}|${n}">${sigLine(o)}</button>`).join(' ') + ` <button data-do="retake" data-v="${ref}|-1">Keep ${sigLine(it.sig)}</button></div>`;
       if (it.reforge) {
         const p = it.reforge, old = it.affixes.find((x) => x.a === p.a);
         return head + `<div class="small" style="margin:2px 0 6px 12px">In place of <b>${affixLine(old.a, old.v)}</b>:<br>`
@@ -2213,6 +2283,7 @@
         return ok ? `<button data-do="reforge" data-v="${ref}|${x.a}" title="${tip}${gone(x.a) ? ' ' + lost(x.a) : ''}" ${ingots >= rc ? '' : 'disabled'}>${mark}${affixLine(x.a, x.v)}</button>`
           : `<span class="muted" style="margin-right:8px">${mark}${affixLine(x.a, x.v)}</span>`;
       }).join(' ')
+        + (rescued('master') && R.canSign(it) ? ` <button data-do="sign" data-v="${ref}" class="t-r-epic" title="The signature: a try offers ${B.items.forge.offers} others, of any kind and school. Take one, or keep this." ${ingots >= B.items.forge.sign ? '' : 'disabled'}>${sigLine(it.sig)} · ${ing(B.items.forge.sign)}</button>` : '')
         + `<div class="muted" style="margin-top:3px">A ${slot} can roll: ${can.map((a) => it.affixes.some((x) => x.a === a) ? `<b>${affixName(a)}</b>` : affixName(a)).join(', ')}. Bold: on it now; the rest are what a try can offer.</div>`
         + it.affixes.filter((x) => gone(x.a)).map((x) => `<div style="color:#ffb060">${lost(x.a)}</div>`).join('')
         + '</div>';
@@ -2227,7 +2298,7 @@
     return `<h3 style="color:#ffb060">The smith's forge</h3>
       <div class="muted">"Bring me something close to right and I'll make it right." Ingots <b>${ingots}</b> (the smith keeps them for your line).</div>
       <h3 style="color:#ffb060;margin-top:10px">Reforge · ${ing(B.items.forge.reforge)} a try</h3>
-      <div class="muted small">Rares, epics and Artifacts. Click an affix to try it: you are offered it rerolled and ${B.items.forge.offers} others the piece lacks; take one or keep what was there. Any affix, as often as you have the ingots. It rolls at the depth the piece was found. Never an epic's signature, an Artifact's own gift, or an Ancient piece's great bonus.</div>
+      <div class="muted small">Rares, epics and Artifacts. Click an affix to try it: you are offered it rerolled and ${B.items.forge.offers} others the piece lacks; take one or keep what was there. Any affix, as often as you have the ingots. It rolls at the depth the piece was found. ${rescued('master') ? `An epic's signature too, in violet: ${ing(B.items.forge.sign)} a try, for ${B.items.forge.offers} others of any kind and school. Never an Artifact's own gift` : 'Never an epic\'s signature, an Artifact\'s own gift'}, or an Ancient piece's great bonus.</div>
       ${forgeRows || '<div class="muted">No rare, epic or Artifact worn, carried or in the chest.</div>'}
       <h3 style="color:#ffb060;margin-top:10px">Reshape · ${ing(rs)}</h3>
       <div class="muted small">Rare, epic and Artifact weapons and off-hands. The smith makes one into another kind, and everything else on it stays: its affixes, an epic's signature, an Artifact's gift, the depth it was found. A named Artifact keeps to the kinds it is found as.</div>

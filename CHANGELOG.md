@@ -1,5 +1,37 @@
 # Descendant: what changed
 
+## 1.11 (27 December)
+
+**A new dungeon: the Lower Mines**
+- Depths 50 to 65, open once the Upper Mines are cleared. The smith sends
+  you: there is a richer seam under the first one, and his old master went
+  down to look at it nineteen years ago.
+- **Lodes.** On most floors one room holds ore in five layers. Dig a layer
+  out and something hears it: ten turns later a wave comes up the old shafts
+  in the walls, and each layer brings a bigger one. Stop whenever you like,
+  and keep the ingots you have dug.
+- **You hear what is in each shaft before it comes, and have one charge of
+  powder a wave.** Bring a shaft down and what was in it arrives late. What
+  comes changes from wave to wave, so the right shaft does too.
+- **Poison.** While it lasts your health does not come back by itself. A
+  healing potion ends it.
+- **Spores.** Some monsters spit them, and some burst into them. They hurt
+  and poison whoever stands in them, so step off. Fire burns them away.
+- Eight new monsters and a boss on depth 65 who has never needed to move.
+- **Somebody to find on depth 55.** Bring them home and the forge can change
+  an epic's signature, to another kind and another school.
+- Two new Artifacts, one of them the boss's.
+
+**Shadow**
+- **Shadow Leap's landing reaches 2 tiles, not 1**, still at half the leap's
+  power. And until your next action you dodge 25% more, arrows as well as
+  blows. Dodge still stops at 50% in all, and there is none in plate.
+
+**Fixed**
+- Monsters could sometimes shoot you from where you could not shoot back,
+  most often between the pillars of the Elemental Throne. If one can see
+  you now, you can see it.
+
 ## 1.10 (27 December)
 
 **Artifacts**

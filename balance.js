@@ -4,7 +4,7 @@
   const BAL = {
     // The version players quote in a report: the CHANGELOG's heading for it.
     // Shown on the sheet's menu and written into exported saves.
-    version: '1.10',
+    version: '1.11',
 
     // A dungeon level: rooms joined by corridors, on a grid this size. It is
     // also the size of the view: a dungeon with a bigger `level` of its own
@@ -133,14 +133,13 @@
     // out of here (tests/tahead.js fails until both are done). `after`:
     // what comes before it, in words; the last has no name on purpose.
     ahead: [
-      { k: 'lowerMines', name: 'Lower Mines', top: 50, bottom: 65, after: 'after the Upper Mines', blurb: 'The miners stopped digging here. So did the kobolds, and they will not say why.' },
       { k: 'westWing', name: 'Iron Prison: West Wing', top: 50, bottom: 65, after: 'after the East Wing', blurb: 'For the prisoners who fought back.' },
       { k: 'deepMines', name: 'Deep Mines', top: 65, bottom: 80, after: 'after the Lower Mines', blurb: 'Nobody dug this part.' },
       { k: 'wardensWing', name: 'Iron Prison: Warden\'s Wing', top: 65, bottom: 80, after: 'after the West Wing', blurb: 'The prison closed long ago. The Warden was not told.' },
       { k: 'last', name: '???', top: 80, bottom: 100, after: 'where every path ends', blurb: 'Nobody has come back to give it a name.' },
     ],
     dungeons: {
-      order: ['trial', 'abyss', 'warrens', 'vale', 'cinder', 'cliffs', 'mines', 'eastWing', 'throne'],
+      order: ['trial', 'abyss', 'warrens', 'vale', 'cinder', 'cliffs', 'mines', 'eastWing', 'throne', 'lowerMines'],
       trial: {
         name: 'Trial of Beginners', theme: 'mixed', top: 1, bottom: 5, merchant: [3], waypoints: [], end: 'captive', itemsPerFloor: 1, elites: false, shrines: false,
         blurb: 'Where new adventurers learn what their spells are for. They say a merchant went down to trade and never came back up.',
@@ -329,6 +328,30 @@
           [50, { kobold: 1.9, sapper: 1.5, rustMite: 1.5, foreman: 1.2, ironHusk: 1.1, caveTroll: 0.8, rockWorm: 0.6 }],
         ],
         boss: { k: 'undermaw', escort: 'kobold', n: [3, 4] },
+      },
+      // The second of the Mines (Tom, 2026-12-27: "Build it"). Its question:
+      // which way in do you close? Every other dungeon brings its fights to
+      // you as you walk; here you start one, and choose who reaches you
+      // first. lodes: the chance of a lode on a level (see `lode` below).
+      // No diggers and no single veins; the lode is the ore. Its boss alone
+      // has no escort: she calls her own.
+      lowerMines: {
+        name: 'Lower Mines', theme: 'what grows in the dark', top: 50, bottom: 65, after: 'mines', giver: 'smith', merchant: [], waypoints: [55, 60], itemsPerFloor: 3,
+        layouts: { web: 50, caves: 50 }, hard: 1.35,
+        captives: { 55: 'master' }, lodes: 0.67, bossIngots: 5,
+        blurb: 'The miners stopped digging here. So did the kobolds, and they will not say why.',
+        quest: 'The Blacksmith: "There is a richer seam under the one you cleared. My old master went down to look at it with a lamp and a week of bread. That was nineteen years ago. If the ore rings when you hit it, stop and listen before you hit it again."',
+        done: 'The Sporemother is dead. Nothing that grows down there grows on purpose any more.',
+        level: { w: 88, h: 56, rooms: [16, 22], roomW: [6, 14], roomH: [4, 9], monsters: 2.5 },
+        // Rotbacks from the door (drafted from 55: without them the first
+        // floors held 51,000 health to the Throne's 72,000), the gravecap
+        // from 55, the puffcap (the Sporemother's rehearsal) from 60.
+        weights: [
+          [54, { sporeling: 1.4, crawler: 1.4, spitter: 1.6, tender: 1.2, rotback: 1.9 }],
+          [59, { sporeling: 1.4, crawler: 1.4, spitter: 1.5, tender: 1.1, rotback: 1.6, gravecap: 0.3 }],
+          [65, { sporeling: 1.4, crawler: 1.3, spitter: 1.3, tender: 1.1, rotback: 1.5, gravecap: 0.3, puffcap: 0.9 }],
+        ],
+        boss: { k: 'sporemother' },
       },
       // The first of the Prison (Tom, 2026-12-23, on the draft: "Build it"),
       // beside the Valley and the Mines, the same gate and the Mines' 16
@@ -671,6 +694,7 @@
           hearthstone: { name: 'Hearthstone', bases: ['amulet'], from: 35, affixes: ['con', 'int', 'warmth', 'mending'], gives: { chillCut: 0.5 } },
           // Turns off a burn; one turn of it always stays.
           coolingBand: { name: 'Cooling Band', bases: ['ring'], from: 35, affixes: ['int', 'con', 'wis', 'salamander'], gives: { burnCut: 1 } },
+          toadstone: { name: 'Toadstone', bases: ['ring'], from: 50, affixes: ['con', 'int', 'str', 'mending'], gives: { toad: 1 } },
           oiledShield: { name: 'Oiled Shield', bases: ['buckler', 'tower', 'mirror'], from: 35, affixes: ['con', 'int', 'str', 'elements'], gives: { rustCut: 0.5 } },
           // ---- the bosses' own. What each does to you, turned to your use;
           // none switches it off. Numbers simulated under the real rules
@@ -698,6 +722,10 @@
           // first depth (Constitution's is 93 health on 50, Wisdom's 29 mana
           // on 60).
           keyRing: { boss: 'keymaster', name: "Keymaster's Ring", bases: ['ring'], from: 50, affixes: ['con', 'int', 'str', 'haste'], gives: { hp: [90, 130] } },
+          // What you kill leaves mould on the 3x3 round where it fell, 3 turns:
+          // this share of the dead one's health a turn to every monster in
+          // it. What the mould kills leaves none.
+          motherroot: { boss: 'sporemother', name: 'Motherroot', bare: true, bases: ['staff', 'wand', 'dagger', 'maul'], from: 65, affixes: ['int', 'str', 'con', 'haste'], gives: { rootX: [0.06, 0.10] } },
           eye: { boss: 'maelstrom', name: 'Eye of the Maelstrom', bases: ['amulet'], from: 60, affixes: ['int', 'wis', 'con', 'elements'], gives: { mp: [30, 45] } },
         },
       },
@@ -906,7 +934,10 @@
       // piece already reforged from being junk the day a better kind drops.
       // An Artifact breaks into what an epic does; its bonuses are reforged
       // as an epic's are, its gift and an Ancient's heavy one never.
-      forge: { salvage: { epic: 2, artifact: 2 }, reforge: 3, offers: 3, reshape: 5 },
+      // sign: ingots to change an epic's signature, once the smith's old
+      // master is home (the Lower Mines): 3 offers of the 19 others, so one
+      // exact signature is 16% a try, and any of four you'd be glad of 53%.
+      forge: { salvage: { epic: 2, artifact: 2 }, reforge: 3, offers: 3, reshape: 5, sign: 6 },
       // Epic signatures, one an epic, always for one school (Tom,
       // 2026-12-15). lv: one free mastery point in every spell of the
       // school, on top of the pool; each attribute still stops at 3, so
@@ -1587,7 +1618,17 @@
       // a cast, and you land among them. The full hit on all was 856 at
       // 107 (171 mastered), past every pack spell at 5 mana. A lone boss
       // has no one beside him: unchanged. Shadow's first pack damage.
-      leap: { name: 'Shadow Leap', school: 'assassination', kind: 'attack', martial: true, color: '#9a7ab8', travel: 'leap', power: 1.25, spread: 0.15, debuff: 0.25, debuffMax: 2, bypass: 1, cost: 8, range: 3, around: 0.5,
+      // `aroundR` 2 (was 1) and `slip` (2026-12-27, Tom: "groups of heavy
+      // mobs in the Elemental Throne and the ranged attackers is quickly
+      // showing the weakness that Shadow has"): the landing reaches 2 tiles
+      // it can see, and until your next action you dodge `slip` more, blows
+      // and arrows, inside the same 50% cap. Three heavies, three shooters
+      // and two others on 55 at 75% gear: 43% won before, 60% with the reach
+      // alone, 70% with the dodge alone, 88% with both. A leap hitting 40%
+      // harder gave 57%: the trouble is standing among them, not the time it
+      // takes. Healing (3% a monster, 60%) is left for the demonic path. The
+      // hit stays under Exploit's, or Exploit has no job.
+      leap: { name: 'Shadow Leap', school: 'assassination', kind: 'attack', martial: true, color: '#9a7ab8', travel: 'leap', power: 1.25, spread: 0.15, debuff: 0.25, debuffMax: 2, bypass: 1, cost: 8, range: 3, around: 0.5, aroundR: 2, slip: 0.25,
         grow: { power: 0.15, range: 1, cost: 1 }, caps: { range: 2 } },
       // Answering Blade (the dodge counter; Tom: "Wow, I love dodge
       // counter"): while it lasts, each melee blow you dodge is struck back
@@ -1800,6 +1841,42 @@
     // down there, and by torchlight alone a vein was in view from a sixth
     // of its own room: most would have been walked past.
     vein: { blows: 4, ingots: 1, noise: 10, glint: 8 },
+    // A lode (the Lower Mines): a vein in layers, `blows` turns of digging
+    // each, worth `pays`. A finished layer rings, and `warn` turns later its
+    // wave (`waves`, about how many) comes up the three old shafts in the
+    // same room's walls, `pour` a turn from each. Stop after any layer and
+    // keep what you have; the hero decides how strong the waves get by when
+    // they stop. Waves pay nothing: the ore is the pay. (Why waves and not
+    // the floor's sleepers: clear the floor first and nobody is left to
+    // wake, so the best play would be the dull one.) The next layer can't be
+    // started with a wave about, or five would be dug in fifteen turns and
+    // carried to the stairs.
+    // groups: who comes up a shaft: `share` of the wave, `kinds` in turn,
+    // and what you hear first. The swarm always comes, and two of the other
+    // three; the one left out is never the one left out last time. One charge
+    // of powder a wave brings one shaft down, and that group is `late`
+    // turns behind the rest, up another. One charge only, or closing
+    // everything would always be right. The makeup has to change: simulated,
+    // each makeup has one best shaft to close, and it is the same one for
+    // nearly every school.
+    // apart: tiles between the shafts, and from them to the ore.
+    lode: { blows: 3, pays: [1, 1, 1, 1, 2], waves: [8, 12, 16, 20, 24], warn: 10, late: 15, pour: 2, apart: 4, walk: 18,
+      groups: {
+        swarm: { name: 'a swarm', share: 0.5, kinds: ['sporeling', 'crawler'], hear: 'scuttling, a great deal of it', ch: '∴', color: '#c8e070' },
+        shooters: { name: 'the spitters', share: 0.25, kinds: ['spitter', 'tender', 'spitter', 'spitter'], hear: 'something wet, clearing its throat', ch: '°', color: '#90d050' },
+        brutes: { name: 'the rotbacks', share: 0.25, kinds: ['rotback', 'crawler'], hear: 'heavy feet, more than two', ch: 'R', color: '#d0b080' },
+        big: { name: 'the big one', share: 0.0625, kinds: ['gravecap'], hear: 'one slow tread, and dust coming off the walls', ch: 'G', color: '#ff9080' },
+      } },
+    // Poison (the Lower Mines), the trouble that outlasts the fight: `share`
+    // of the bite again each turn. Each bite adds `add` turns, `max` at the
+    // most, and while it lasts no health comes back by itself. A healing
+    // potion ends it.
+    poison: { share: 0.1, add: 5, max: 20 },
+    // A spore cloud: one tile, `turns` long. Standing in one is `x` of a
+    // small bite (`dmg`, grown by depth) a turn and `poison` turns of it. One
+    // tile, so one step is always enough: at 3x3 they were the whole fight
+    // for a blade, 20% won against 80%. Fire burns them away.
+    spore: { dmg: 5, x: 0.5, turns: 5, poison: 3 },
     // coat, chills: what a monster that changes its element wears for each
     // (the Throne), and how long the cold one's hits chill.
     elements: { own: 0.5, split: 0.5, types: ['fire', 'cold', 'storm'], coat: { fire: '#ff8040', cold: '#90dcff', storm: '#f4e860' }, chills: 2, sear: { share: 0.3, turns: 3 }, bare: { storm: 0.5 } },
@@ -2044,6 +2121,40 @@
       // every time, one who stands on them one time in seven at best;
       // Shadow about half, before Hamstring, and few with the kobolds alive.
       undermaw: { name: 'Undermaw', ch: 'U', color: '#e8a890', hp: 900, dmg: 28, speed: 1, detect: 6, ai: 'melee', xp: 320, gold: 180, family: 'worm', living: true, heavy: true, boss: true, armour: 0.2, they: 'it', dives: { up: 4, under: 3, warn: 2, radius: 1, x: 1.5 } },
+      // ---- the Lower Mines (2026-12-27): the Mines' sizes, no element, no
+      // diggers. ----
+      // The sporeling leaves a cloud where it dies (`spores`), so where you
+      // kill it is where you can't stand.
+      sporeling: { name: 'Sporeling', ch: 'o', color: '#c0d878', hp: 45, dmg: 5, speed: 1, detect: 6, ai: 'melee', xp: 11, gold: 5, family: 'rot', living: true, pack: [4, 5], spores: true },
+      crawler: { name: 'Cave crawler', ch: 'c', color: '#d8b050', hp: 49, dmg: 5, speed: 2, detect: 6, ai: 'melee', xp: 12, gold: 6, family: 'crawler', living: true, pack: [2, 3], poisons: true },
+      // The spitter: every `every` actions a cloud on the tile you stand on,
+      // `warn` turns after you see it coming; else it shoots. `clears`: it
+      // does not stop in a doorway to shoot. Drafted without that, one
+      // plugged the way and the swarm behind it never came.
+      spitter: { name: 'Spitter', ch: 'p', color: '#90d050', hp: 46, dmg: 4, speed: 1, detect: 7, ai: 'ranged', range: 6, xp: 16, gold: 12, family: 'rot', living: true, clears: true, spits: { every: 4, radius: 0, warn: 1.5, turns: 5 } },
+      // The rot tender hangs back and grows a dead sporeling again every
+      // `tends.every` actions, within `tends.range` of itself. What it grows
+      // pays nothing, or a tender would be a mine of its own.
+      tender: { name: 'Rot tender', ch: 't', color: '#e0a8e0', hp: 60, dmg: 4, speed: 1, detect: 6, ai: 'ranged', range: 5, xp: 21, gold: 14, family: 'rot', living: true, clears: true, tends: { k: 'sporeling', every: 4, range: 8 } },
+      rotback: { name: 'Rotback', ch: 'R', color: '#b0a070', hp: 230, dmg: 15, speed: 0.75, detect: 5, ai: 'melee', xp: 80, gold: 44, family: 'rot', living: true, heavy: true, drop: 0.5, spores: true, shoves: 1 },
+      // The puffcap: rooted, and it never strikes you: clouds, 3x3, where
+      // you stand, for as long as it sees you.
+      puffcap: { name: 'Puffcap', ch: 'P', color: '#f0c0a0', hp: 90, dmg: 5, speed: 1, detect: 7, ai: 'ranged', range: 8, xp: 28, gold: 16, family: 'rot', living: true, fixed: true, spits: { every: 4, radius: 1, warn: 1.5, turns: 6 } },
+      // The gravecap comes up a lode's shaft, one to a wave (two to the
+      // last), and sleeps alone on a floor from 55: as quick as you, so it
+      // is met and not walked away from.
+      gravecap: { name: 'Gravecap', ch: 'G', color: '#ff9080', hp: 560, dmg: 22, speed: 1, detect: 6, ai: 'melee', xp: 190, gold: 100, family: 'rot', living: true, heavy: true, drop: 0.5 },
+      // The Sporemother: the boss who never moves. Every `mother.rot`
+      // actions the ground round you (3x3) is marked and goes bad `warn`
+      // turns later, for `turns`; every `call` she calls `n` sporelings,
+      // `max` alive at the most; every `lash` she strikes who stands beside
+      // her. `lose` turns out of her sight and she heals `mends` of her
+      // health a turn, so waiting behind a wall is not a plan. Her sporelings
+      // have not the dungeon's gate on their health.
+      // Drafted with clouds every 5 turns and 135 a turn beside her, Shadow
+      // never won once. If she is too easy: dmg 20 is the first lever.
+      sporemother: { name: 'Sporemother', ch: 'M', color: '#e8ff90', hp: 1000, dmg: 18, speed: 1, detect: 6, ai: 'melee', xp: 400, gold: 230, family: 'rot', living: true, heavy: true, boss: true, armour: 0.2, they: 'she', fixed: true, glows: 'awake', poisons: true,
+        mother: { k: 'sporeling', rot: 8, radius: 1, warn: 1.5, turns: 8, call: 8, n: 4, max: 8, lash: 2, lose: 3, mends: 0.03 } },
       // ---- the Iron Prison: East Wing (2026-12-23): the Mines' sizes, no
       // element. ----
       convict: { name: 'Convict', ch: 'c', color: '#e8a860', hp: 49, dmg: 5, speed: 2, detect: 6, ai: 'melee', xp: 11, gold: 5, family: 'prisoner', living: true, pack: [3, 4] },

@@ -172,7 +172,7 @@
       more: () => `<h3>Good to know</h3>${ul(
         'You can reforge as many bonuses on a piece as you like, as often as you like. Ingots are the only limit.',
         'New bonuses are as strong as the depth the piece was found on, so the forge does most for your deepest finds.',
-        'An epic\'s gift to its school cannot be reforged, nor an Artifact\'s gift, nor the great bonus of an Ancient piece.',
+        'The smith cannot change an epic\'s gift to its school, nor an Artifact\'s gift, nor the great bonus of an Ancient piece. There was somebody who knew more than he does.',
         'Heirlooms can be reforged, even in the chest. They can\'t be salvaged until you take the ★ off.',
         'Ingots come from epics, and later from ore. Stop selling epics.')}`,
     },
@@ -210,6 +210,38 @@
         `Some levels have a vein of ore in a wall, in copper-coloured spots. Walk into it ${B.vein.blows} times for ${B.vein.ingots === 1 ? 'an ingot' : `${B.vein.ingots} ingots`}.`,
         'The first blow is loud: it wakes whatever sleeps nearby. Clear the rooms around it first.')}<h3>Rust</h3>${ul(
         `A rust mite's bite takes ${pct(B.monsters.rustMite.rusts.per)} of your armour each time, up to ${pct(B.monsters.rustMite.rusts.max)}. It comes back once nothing is after you.`)}`,
+    },
+    {
+      k: 'lower', title: `The ${B.dungeons.lowerMines.name}`, open: (q) => q.lower, card: 'There is a richer seam underneath',
+      lead: () => ul(
+        `<b>A new dungeon</b>, the ${B.dungeons.lowerMines.name}, on the Dungeons page: depths ${B.dungeons.lowerMines.top} to ${B.dungeons.lowerMines.bottom}. Expect monsters as tough as the ${B.dungeons.throne.name}'s.`,
+        `<b>Lodes.</b> On most floors one room holds ore in ${B.lode.pays.length} layers. Dig one out and the rock rings: ${B.lode.warn} turns later a wave comes up the old shafts in the walls. Each layer brings a bigger one. <b>Stop whenever you like</b>, and keep what you have dug.`,
+        'You hear what is in each shaft before it comes. <b>One charge of powder a wave</b>: walk into a shaft to bring it down, and what was in it arrives late.',
+        '<b>Poison</b> stops your health coming back until it runs out. A healing potion ends it. Step off spores: they poison too.',
+        'Nothing in it is fire, cold or storm. <b>Wear armour.</b>'),
+      first: 'Before you dig, look where the three shafts are, and choose where you will stand.',
+      more: () => `<h3>The waves</h3>${table([...B.lode.pays.map((n, i) => [`Layer ${i + 1}`, `${n} ingot${n > 1 ? 's' : ''}, then a wave of about ${B.lode.waves[i]}`])])}${ul(
+        'A wave pays no experience, no gold and no items. The ore is the pay.',
+        'The next layer waits until the last of a wave is dead.',
+        `The swarm always comes, with two of these three: spitters, rotbacks, or a single ${B.monsters.gravecap.name.toLowerCase()}. It is never the same two twice running, so the shaft to bring down changes as well.`,
+        `What you shut out is about ${B.lode.late} turns behind the rest.`)}<h3>Poison and spores</h3>${ul(
+        `A poisoned bite does ${pct(B.poison.share)} of itself again each turn. Every bite adds ${B.poison.add} turns, ${B.poison.max} at most.`,
+        `Spores are one tile, gone in ${B.spore.turns} turns. Fire burns them away.`,
+        `A ${B.monsters.tender.name.toLowerCase()} gets dead sporelings up again, marked with an x while you can see it. Kill it first.`)}`,
+    },
+    {
+      k: 'master', title: 'Signatures', open: (q) => q.master, card: 'The smith\'s old master is home',
+      lead: () => ul(
+        `The forge can change <b>an epic's signature</b>: the violet line that is always for one school. ${I.forge.sign} ingots a try.`,
+        `A try offers ${I.forge.offers} others, of any kind and any school. Take one, or keep what was there.`,
+        'Everything else on the piece stays as it is.'),
+      first: 'Look for epics with the right bonuses and the wrong school. They were scrap until now.',
+      more: () => `<h3>What a signature can be</h3>${table([
+        ['A point', 'One more point in every spell of the school'],
+        ['Thrift', `The school's spells cost ${pct(I.signatures.thrift.v)} less, ${pct(I.signatures.thrift.cap)} at most from all gear`],
+        ['Drain', `Each kill by the school gives back ${pct(I.signatures.drain.v)} of your mana`],
+        ['Pierce', `The school goes through ${pct(I.signatures.pierce.v)} of what resists it, ${pct(I.signatures.pierce.cap)} at most`],
+      ])}<p>Four kinds and five schools: twenty in all, and you never get the one you have.</p>`,
     },
     {
       k: 'prison', title: 'The Iron Prison', open: (q) => q.prison, card: 'The merchant knows somebody in the Prison',
@@ -282,7 +314,18 @@
       `if the end of a combo misses you, it is spent: ${t.casts.spent} turns of nothing, taking x${t.casts.open} damage`,
       `hide from it for ${t.casts.hide} turns and it blinks to you`,
     ] : []),
-    t.fixed ? `strikes anything it sees within ${t.range} tiles: break the line, or get to it` : null,
+    t.spores ? `leaves a tile of spores where it dies, for ${B.spore.turns} turns: they hurt and poison whoever stands in them` : null,
+    t.poisons ? `its ${t.boss ? 'blow' : 'bite'} poisons you: ${pct(B.poison.share)} of it again each turn, ${B.poison.add} turns a ${t.boss ? 'blow' : 'bite'}, ${B.poison.max} at most, and no health comes back meanwhile` : null,
+    t.spits ? `every ${t.spits.every} of its actions, seeing you within ${t.range} tiles, makes the ${t.spits.radius ? '3×3 round you' : 'tile you stand on'} go bad with spores: you have a turn to leave${t.fixed ? '. It does nothing else' : ''}` : null,
+    t.tends ? `every ${t.tends.every} of its actions, gets a dead sporeling within ${t.tends.range} tiles up again (worth nothing)` : null,
+    t.shoves ? 'every hit that lands shoves you back a tile' : null,
+    ...(t.mother ? [
+      `every ${t.mother.rot} turns she sees you, the 3×3 round you goes bad with spores, a turn after you see it start, for ${t.mother.turns} turns`,
+      `every ${t.mother.call} turns, ${t.mother.n} sporelings drop off her, ${t.mother.max} alive at most; they pay nothing, and fall when she does`,
+      `strikes whoever stands beside her, every other turn`,
+      `out of your sight for more than ${t.mother.lose} turns, she heals ${pct(t.mother.mends)} of her health a turn`,
+    ] : []),
+    t.fixed && t.ai === 'ranged' && !t.spits ? `strikes anything it sees within ${t.range} tiles: break the line, or get to it` : null,
     t.leap ? `leaps to your side from up to ${t.leap.range} tiles when it sees you${t.leap.strikes ? ', striking as it lands' : ''}, at most every ${t.leap.every} of its actions` : null,
     t.plants ? `every ${t.plants.every} of its actions, plants a conduit near you, ${t.plants.max} standing at most; they pay nothing, and go dark when it dies` : null,
     t.gust && !t.gust.chain ? `every ${t.gust.every} of its actions, its shot drags you ${t.gust.pull} tiles towards it` : null,
@@ -381,6 +424,14 @@
     champion: ['Each court sends one to keep its halls. They do not lose the same way twice.', 'It is alone, and it learns whatever you keep doing. Change schools when your numbers drop, or use a blade. Asleep, it lets you walk past.'],
     drake: ['A whelp that nobody stopped in time. It has learned a second trick.', 'It breathes one element and then the other, so one kind of resistance is not enough. Stay out of its reach between breaths.'],
     maelstrom: ['What the spirits call their king. Somebody watched it from far away once, and wrote down the first spell book.', 'You know these spells, so you know how they end. Keep a pillar near, get out of the way of the last one, and hit it while it is spent.'],
+    sporeling: ['Knee high, and pleased to see you. It has nothing in it but dust.', 'It is slow, and the harm is in where it dies. Kill it over there, not beside you, or step away after.'],
+    crawler: ['It comes along the wall, and then along the ceiling.', 'Two bites for every step you take, and each one keeps you poisoned longer. Thin them out before they reach you.'],
+    spitter: ['It clears its throat like somebody about to make a speech.', 'It spits at where you are, so be somewhere else a moment later. In a long fight, go and get it.'],
+    tender: ['It walks among the dead ones, humming, and some of them get up.', 'Nothing stays dead near it. Kill it before the sporelings, or you will be killing them again.'],
+    rotback: ['Something big lay down here once, and got up as this.', 'It pushes you off your ground, often into something worse. Slow enough to walk away from, and it bursts into spores.'],
+    puffcap: ['A mushroom the size of a cart. It breathes in as you come closer.', 'It never touches you; it only spoils wherever you stand. Break its line of sight, or get beside it and keep moving.'],
+    gravecap: ['It wears the headstone it grew under.', 'As quick as you and twice as stubborn. Meet it fresh, one to one, or bring its shaft down and deal with the others first.'],
+    sporemother: ['The miners thought she was a wall.', 'Keep her in sight and keep stepping off the bad ground, always round her and never far. Clear her young when they bunch up. Beside her, watch for the lash.'],
     undermaw: ['The miners dug until they reached the roof of its mouth.', 'Nothing reaches it underground, so spend your mana while it is up. Get off cracked ground at once: that is where it is going to be. A burn goes down with it.'],
   };
   // How many kills make a kind's page whole, and whether it is. An entry is
@@ -396,6 +447,8 @@
     for (const [to, w] of D.weights) { for (const k of Object.keys(w)) (at[k] = at[k] || [from, to])[1] = Math.min(to, D.bottom); from = to + 1; }
     // The Throne's champions, on every floor of halls: the last is a web.
     if (D.champions) at[D.champions.k] = [D.top, D.bottom - 1];
+    // What comes up a lode's shafts comes on any floor but the last.
+    if (D.lodes) for (const k of new Set(Object.values(B.lode.groups).flatMap((g) => g.kinds))) at[k] = [D.top, (at[k] || [0, D.bottom - 1])[1]];
     if (D.boss) at[D.boss.k] = [D.bottom, D.bottom];
     return at;
   }
@@ -424,7 +477,7 @@
     if (!knows(k, e)) return `<div class="guide">${head}<p class="muted">${left === 1 ? 'Kill it once' : `Kill ${left}`}${e.n ? ' more' : ''} to learn its health, its hit and how to fight it.</p></div>`;
     return `<div class="guide">${head}
       <table><tr><td></td><td class="muted">Health</td><td class="muted">Hits for</td></tr>${where.map(([d, r]) => `<tr><td>${depths(r)[0].toUpperCase()}${depths(r).slice(1)}</td><td>${upTo(t.hp * hard(d), r)}</td><td>${upTo(t.dmg, r)}</td></tr>`).join('')}</table>
-      ${ul(`${pace(t)}${t.ai === 'ranged' ? ` Shoots from up to ${t.range} tiles.` : ''} Notices you within ${t.detect}.`, ...tags(t).map((x) => `${x[0].toUpperCase()}${x.slice(1)}.`))}
+      ${ul(`${pace(t)}${t.ai === 'ranged' && !(t.fixed && t.spits) ? ` Shoots from up to ${t.range} tiles.` : ''} Notices you within ${t.detect}.`, ...tags(t).map((x) => `${x[0].toUpperCase()}${x.slice(1)}.`))}
       <div class="first"><b>How to fight it:</b> ${how}</div></div>`;
   }
 
