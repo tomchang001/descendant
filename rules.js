@@ -835,11 +835,16 @@
   const LENT = { leap: 'freeLeap' };
   const lent = (H, k) => !!LENT[k] && worn(H, LENT[k]) > 0;
   const freeCast = (H, k) => lent(H, k) && !(H.cool && H.cool[k] > 0);
-  // Tier 3: a Disintegrate already drawn in was paid for then; and under
-  // Quicken everything costs its share, but for Quicken itself.
+  // Tier 3: a Disintegrate already drawn in was paid for then.
   const charged = (H, k) => k === 'disint' && !!(H.buffs && H.buffs.charge);
-  const quickX = (H, k) => H.buffs && H.buffs.quick && k !== 'quicken' ? H.buffs.quick.thrift : 1;
-  const castCost = (s, k) => freeCast(s.hero, k) || charged(s.hero, k) ? 0 : +(costOf(s.mastery, s.hero, k) * quickX(s.hero, k)).toFixed(1);
+  // Quicken: the Storm attacks it counts (H.quick, those since the last free
+  // one), how many more until one is free, and whether this one is. Only a
+  // hero who has it, as with Phoenix Heart (`rises`).
+  const hasQuick = (H) => !!H.spells && H.spells.includes('quicken');
+  const quickens = (H, k) => hasQuick(H) && B.spells[k].school === 'storm' && B.spells[k].kind === 'attack';
+  const quickIn = (H) => Math.max(0, B.spells.quicken.every - 1 - (H.quick || 0));
+  const instant = (H, k) => quickens(H, k) && quickIn(H) === 0;
+  const castCost = (s, k) => freeCast(s.hero, k) || charged(s.hero, k) || instant(s.hero, k) ? 0 : costOf(s.mastery, s.hero, k);
   // A shop entry's name and list price: gear is a plain base.
   const shopName = (key) => B.shop[key].kind === 'gear' ? I.bases[key].name : B.shop[key].name;
   const shopPrice = (key) => B.shop[key].kind === 'gear' ? I.bases[key].price : B.shop[key].price;
@@ -2080,9 +2085,10 @@
     // So with a meteor, a blizzard, a glacier or a well.
     if (x === H.x && y === H.y && !['cloud', 'sky', 'ground'].includes(sp.travel)) return 'Not at yourself.';
     // A cone (Flame Fan) is aimed by direction: any tile will do. The same
-    // for a beam, and for what rolls, if it has a tile to roll onto.
+    // for a beam, and for what rolls or burns along the floor, if it has a
+    // tile to start on.
     if (sp.travel === 'cone' || sp.travel === 'beam') return null;
-    if (sp.travel === 'roll') return rollTiles(s, x, y).length ? null : 'It has nowhere to roll.';
+    if (sp.travel === 'roll' || sp.travel === 'wall') return rollTiles(s, x, y).length ? null : sp.travel === 'roll' ? 'It has nowhere to roll.' : 'There is no floor that way to burn.';
     if (wall(s, x, y)) return 'Not into a wall.';
     if (euclid(H, { x, y }) > sp.range + 0.5) return 'Out of range.';
     // A lobbed shell (Mortar) goes over walls, so it needs no line of
@@ -2162,17 +2168,8 @@
     for (const [a, b] of los(s, H.x, H.y, x, y) ? path(s, H.x, H.y, x, y).slice(1).concat(all.slice(i + 1)) : all) { if (wall(s, a, b)) break; out.push([a, b]); }
     return out;
   }
-  // Firewall: across the way you aim, half to each side, as far as the
-  // floor goes; what a narrow hall has no room for goes on past, away from
-  // you.
-  function wallTiles(s, sp, x, y) {
-    const H = s.hero, ax = x - H.x, ay = y - H.y, al = Math.hypot(ax, ay) || 1, n = Math.round(sp.long), out = [];
-    const run = (dx, dy, far) => { for (let i = 1; i <= far && out.length < n; i++) { const a = Math.round(x + dx * i), b = Math.round(y + dy * i); if (wall(s, a, b)) return; if (!out.some((q) => q[0] === a && q[1] === b)) out.push([a, b]); } };
-    out.push([x, y]);
-    const half = Math.floor(n / 2);
-    run(-ay / al, ax / al, half); run(ay / al, -ax / al, half); run(ax / al, ay / al, n);
-    return out;
-  }
+  // Firewall: from beside you the same way, as far as it is long.
+  const wallTiles = (s, sp, x, y) => rollTiles(s, x, y).slice(0, Math.round(sp.long));
   // Force Door: the gap (x, y) is in, wall to wall, or null past its reach.
   // Straight across or straight up only: a slanted row of three can be
   // walked through corner to corner. The one across your aim if it will do.
@@ -2200,7 +2197,7 @@
     const shape = { beam: () => beamTiles(s, sp, x, y), roll: () => rollTiles(s, x, y), wall: () => wallTiles(s, sp, x, y), gate: () => gapAt(s, sp, x, y) || [], sky: () => groundTiles(s, k, sp, x, y), ground: () => groundTiles(s, k, sp, x, y) }[sp.travel];
     if (shape) {
       const tiles = shape(), struck = sp.travel === 'roll' ? s.mons.filter((m) => tiles.some(([a, b]) => euclid(m, { x: a, y: b }) <= sp.radius + 0.5)) : onTiles(s, tiles);
-      return { sp, end: ['beam', 'roll'].includes(sp.travel) ? tiles[tiles.length - 1] || [H.x, H.y] : [x, y], hit: struck[0] || null, struck, mult: struck.map(() => 1), tiles };
+      return { sp, end: ['beam', 'roll', 'wall'].includes(sp.travel) ? tiles[tiles.length - 1] || [H.x, H.y] : [x, y], hit: struck[0] || null, struck, mult: struck.map(() => 1), tiles };
     }
     if (sp.travel === 'line') {
       // A whole multiple of the aim keeps the line through the chosen tile.
@@ -2331,11 +2328,6 @@
       bf.ice = { left, absorb: n, max: n, deep: true };
       bf.ice2 = { left, armour: Math.round(sp.armour), radius: Math.round(sp.radius), chill: Math.round(sp.chill), deep: true };
       ev.push({ t: 'good', msg: `Ice armor 3: the next ${n} damage is soaked, and all of the hit that breaks it; +${bf.ice2.armour} armour, and a frost aura out to ${bf.ice2.radius} tiles, for ${left} moves.` });
-    }
-    // Counted in your actions, two a turn, and the one it is cast with.
-    else if (k === 'quicken') {
-      bf.quick = { left: Math.round(sp.turns * sp.x) + 1, x: sp.x, thrift: sp.thrift };
-      ev.push({ t: 'good', msg: `Everything slows but you: ${sp.x} actions a turn for ${sp.turns} turns, and your spells cost half.` });
     }
     else if (k === 'ice') { const n = iceShell(H, sp); bf.ice = { left: Math.round(sp.duration), absorb: n, max: n }; ev.push({ t: 'good', msg: `Ice armor: the next ${n} damage is soaked, for ${Math.round(sp.duration)} moves.` }); }
     else if (k === 'stalk') {
@@ -2609,7 +2601,7 @@
     } else if (k === 'firewall') {
       s.firewall = { tiles, left: Math.round(sp.turns) - 1, clock: 0, skip: true, met: [], burnt: [] };
       ev.push({ t: 'good', msg: `A wall of fire, ${tiles.length} tiles of it, for ${turnsOf(Math.round(sp.turns))}.` });
-      scorch(s, sp, at, struck, ev, tiles);
+      scorch(s, sp, { x: tiles[0][0], y: tiles[0][1] }, struck, ev, tiles);
       for (const m of s.mons.slice()) singe(s, m, ev);
     } else if (k === 'blizzard') {
       s.blizzard = { ...at, left: Math.round(sp.turns) - 1, clock: 0, skip: true, met: [] };
@@ -2630,9 +2622,10 @@
       for (const [x, y] of tiles) s.ice.push({ x, y, left: Math.round(sp.turns), hits: 1, door: true });
       ev.push({ t: 'good', msg: `A door of force, ${turnsOf(Math.round(sp.turns))}: you and your spells go through it, and nothing else does.` });
     } else if (k === 'ball') {
-      s.ball = { tiles: [[H.x, H.y], ...tiles], i: 0, dir: 1, v: Math.round(sp.speed), left: sp.turns - 1, clock: 0, skip: true, met: [] };
+      const b = { tiles: [[H.x, H.y], ...tiles], i: 0, dir: 1, v: Math.round(sp.speed), left: sp.turns - 1, clock: 0, skip: true, met: [] };
+      (s.balls = s.balls || []).push(b);
       ev.push({ t: 'good', msg: `Ball lightning rolls away from you, for ${turnsOf(sp.turns)}.` });
-      rollOn(s, ev);
+      rollOn(s, b, ev);
     }
     return true;
   }
@@ -2643,11 +2636,11 @@
     w.burnt.push(m.id);
     smite(s, 'firewall', spell(s.mastery, 'firewall'), m, ev, w);
   }
-  // A turn of the ball: a zap for everything beside it on every tile it
+  // A turn of one ball: a zap for everything beside it on every tile it
   // rolls over, told and dealt together. A share of its full health, so
   // neither Intelligence nor gear moves it, but for Pierce.
-  function rollOn(s, ev) {
-    const b = s.ball, sp = spell(s.mastery, 'ball'), n = new Map(), from = b.tiles[b.i];
+  function rollOn(s, b, ev) {
+    const sp = spell(s.mastery, 'ball'), n = new Map(), from = b.tiles[b.i];
     for (let i = 0; i < b.v && b.tiles.length > 1; i++) {
       if (b.i + b.dir < 0 || b.i + b.dir >= b.tiles.length) b.dir = -b.dir;
       b.i += b.dir;
@@ -2685,9 +2678,10 @@
       for (let n = beats(z, t); n > 0; n--) for (const m of s.mons.filter((o) => euclid(o, z) <= sp.radius + 0.5)) smite(s, 'blizzard', sp, m, ev, z);
       if (z.left <= 0) { s.blizzard = null; ev.push({ t: 'muted', msg: 'The blizzard blows itself out.' }); }
     }
-    if (s.ball) {
-      for (let n = beats(s.ball, t); n > 0; n--) rollOn(s, ev);
-      if (s.ball.left <= 0) { s.ball = null; ev.push({ t: 'muted', msg: 'The ball of lightning goes out.' }); }
+    // As many as you have thrown, each on its own way and its own clock.
+    for (const b of (s.balls || []).slice()) {
+      for (let n = beats(b, t); n > 0; n--) rollOn(s, b, ev);
+      if (b.left <= 0) { s.balls = s.balls.filter((o) => o !== b); ev.push({ t: 'muted', msg: s.balls.length ? 'A ball of lightning goes out.' : 'The ball of lightning goes out.' }); }
     }
   }
   // After the monsters have moved: the well takes back what they walked.
@@ -2922,13 +2916,15 @@
       const k = a.spell || 'bolt';
       const why = castBlock(s, a.x, a.y, k);
       if (why) return [{ t: 'warn', msg: why, free: true }];
+      // Quicken: every way of casting ends in endTurn, which counts this one
+      // or lets it take no time.
+      s.quickly = quickens(H, k) ? (instant(H, k) ? 'free' : 'counts') : null;
       if (B.spells[k].kind === 'self') {
         // Lasting spells: every buff with a duration lasts longer.
         const sp0 = spell(s.mastery, k), sp = sp0.duration ? { ...sp0, duration: sp0.duration * lastX() } : sp0;
         H.mp -= castCost(s, k);
         selfCast(s, k, sp, ev);
-        // Quicken's own cast is an ordinary action, not already a quick one.
-        endTurn(s, ev, k === 'quicken' ? sp.x : 1);
+        endTurn(s, ev);
         return ev;
       }
       if (B.spells[k].travel === 'leap') {
@@ -3089,7 +3085,7 @@
   // So is Maelstrom, awake, wherever you hide.
   const inFight = (s) => !!(s.under && s.under.length) || s.mons.some((m) => m.awake && MT(m).casts) || s.mons.some((m) => m.awake && !tooFar(s, m) && los(s, m.x, m.y, s.hero.x, s.hero.y));
   // Your speed now: Dexterity's, halved while a frost bite chills you.
-  const heroSpeed = (H) => heroD(H).speed * (H.buffs && H.buffs.chill ? 0.5 : 1) * (H.buffs && H.buffs.quick ? H.buffs.quick.x : 1);
+  const heroSpeed = (H) => heroD(H).speed * (H.buffs && H.buffs.chill ? 0.5 : 1);
 
   // Ice Armor 2's frost aura (cold II): after the monsters move, every
   // awake one within its radius, in a clear line, is chilled. After, not
@@ -3147,8 +3143,20 @@
   }
 
   function endTurn(s, ev, pace = 1) {
-    const H = s.hero;
+    const H = s.hero, quick = s.quickly;
     settle(s);
+    s.quickly = null;
+    if (quick) H.quick = quick === 'free' ? 0 : (H.quick || 0) + 1;
+    // Quicken's free attack: no time passes, for you, for them or for what
+    // is on the ground. What it left there has had no turn of its cast to
+    // sit out (`skip`), so it goes on with your next action.
+    if (quick === 'free') {
+      for (const o of [...(s.balls || []), s.cloud]) if (o) o.skip = false;
+      ev.push({ t: 'good', msg: 'Quicken: that one took no time and no mana.' });
+      view(s);
+      fallen(s, ev);
+      return;
+    }
     const D = heroD(H);
     // Speed (test 8): an action of a hero at speed 1.24 takes 1/1.24 of a
     // turn. Regen and the monsters' energy are paid per turn, so both are
@@ -3167,7 +3175,7 @@
       if (--v.left > 0) continue;
       delete H.buffs[b];
       if (v.deep) { if (b === 'ice2') ev.push({ t: 'muted', msg: 'Your ice armor 3 thaws: its armour and aura are gone.' }); continue; }
-      ev.push({ t: 'muted', msg: { quick: 'The world catches up with you.', charge: 'The light you drew in goes out, unused.', counter: 'Your blade stops answering.', bridge: 'The edge goes off your mind: your whole pool is yours again.', ice2: 'Your ice armor 2 thaws: its armour and aura are gone.', tailwind: 'The tailwind dies down.', sense: 'Your sense of the monsters fades.', light: 'The ember light goes out.', ice: 'Your ice armor melts away.', chill: 'The chill leaves you.', kindled: 'The fire on you goes out.', stalk: 'You stop stalking.', aura: 'Your mana aura fades: your whole pool is yours again.', heart: 'Your fire heart cools.' }[b] });
+      ev.push({ t: 'muted', msg: { charge: 'The light you drew in goes out, unused.', counter: 'Your blade stops answering.', bridge: 'The edge goes off your mind: your whole pool is yours again.', ice2: 'Your ice armor 2 thaws: its armour and aura are gone.', tailwind: 'The tailwind dies down.', sense: 'Your sense of the monsters fades.', light: 'The ember light goes out.', ice: 'Your ice armor melts away.', chill: 'The chill leaves you.', kindled: 'The fire on you goes out.', stalk: 'You stop stalking.', aura: 'Your mana aura fades: your whole pool is yours again.', heart: 'Your fire heart cools.' }[b] });
     }
     s.turn++; s.run.turns++;
     gearCasts(s, ev, t);
@@ -3184,6 +3192,11 @@
     frostAura(s, ev);
     view(s);
     listen(s, ev);
+    fallen(s, ev);
+  }
+  // Whether that killed you: your own cast can, by what a kill lets off.
+  function fallen(s, ev) {
+    const H = s.hero;
     if (H.hp <= 0 && rises(H)) {
       H.ashes = true; H.hp = Math.round(heroD(H).hp * B.spells.phoenix.back); delete H.burn; delete H.poison;
       ev.push({ t: 'r-rare', msg: `You fall, and get up out of the ashes with ${H.hp} health. Not again this dive.` });
@@ -4086,13 +4099,16 @@
     // today's rules (a resistance ceiling, say): worked out again on load,
     // never trusted from the save.
     refreshItems(items);
+    // Quicken was a buff, before 1.13, and there was one ball at a time.
+    if (s.hero.buffs) delete s.hero.buffs.quick;
+    if (s.ball) { s.balls = [s.ball]; delete s.ball; }
     view(s);
     return s;
   }
 
   const R = {
     shutAt, doorAt, openDoor, listen, packOf, placePack, heirlooms, heirPrice, RANK, DG, tooFar,
-    charged, rises, barred, gapAt, wallTiles, rollTiles, beamTiles, wayOut,
+    charged, rises, hasQuick, quickIn, barred, gapAt, wallTiles, rollTiles, beamTiles, wayOut,
     path, sporeAt, lodeAt, wayAt, waveOn, whence, canSign, startSign,
     packRun, unpackRun, saveFile, readSaveFile, foeIce, rng, line, los, wall, monAt, dist, euclid, cheb, sees, SPELLS, spell, grow, shrink, costCap, capOf, flight,
     setUps, setSack, bagMax, veinAt, upLv, upPrice, learnX, keepShare, lastX, coneTiles, heartOf, thriftOf, heatOf, burnLeft, iceShards, armsOf, frostAura,

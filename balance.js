@@ -4,7 +4,7 @@
   const BAL = {
     // The version players quote in a report: the CHANGELOG's heading for it.
     // Shown on the sheet's menu and written into exported saves.
-    version: '1.12',
+    version: '1.13',
 
     // A dungeon level: rooms joined by corridors, on a grid this size. It is
     // also the size of the view: a dungeon with a bigger `level` of its own
@@ -1375,10 +1375,13 @@
       // to 29) and wins no more fights, so it stayed.
       meteor: { name: 'Meteor', school: 'fire', kind: 'attack', color: '#ff7038', travel: 'sky', power: 30, spread: 4, burn: 0.5, burnTurns: 3, delay: 2, radius: 3, cost: 28, range: 9,
         grow: { power: 5, cost: 2, range: 1 } },
-      // Firewall: `long` tiles across the way you aim, filling lengthwise
-      // where a hall is too narrow for it. Each monster is burned once a
-      // turn, for standing in it or for walking through. Never you.
-      firewall: { name: 'Firewall', school: 'fire', kind: 'attack', color: '#ff9850', travel: 'wall', power: 6, spread: 1, burn: 0.5, burnTurns: 3, long: 5, turns: 6, cost: 18, range: 6,
+      // Firewall: `long` tiles from your feet along the way you aim, any
+      // distance off, to the first wall. Each monster is burned once a turn,
+      // for standing in it or for walking through. Never you. It lay ACROSS
+      // the aim at first, and Tom "couldn't get it to position nicely to
+      // hit any targets" (2026-12-27): what comes at you crosses a line in
+      // one turn, but walks the length of this one. It needs no range.
+      firewall: { name: 'Firewall', school: 'fire', kind: 'attack', color: '#ff9850', travel: 'wall', power: 6, spread: 1, burn: 0.5, burnTurns: 3, long: 7, turns: 6, cost: 18,
         grow: { power: 1, long: 1, cost: 2 } },
       // Phoenix Heart: nothing to cast. Once a dive a killing blow leaves
       // you `back` of your health. Nothing to master either: a second life
@@ -1599,13 +1602,18 @@
       // a turn, and turns back at a wall. On every tile it zaps what is
       // beside it for `pct` of its full health, a quarter of that on a boss.
       // So neither depth nor gear makes it better or worse: it is for the
-      // big ones. One at a time.
+      // big ones. As many at once as the mana allows (Tom, 2026-12-27, after
+      // playing it: "limited enough to allow multiple to exist at once").
       ball: { name: 'Ball Lightning', school: 'storm', kind: 'attack', color: '#f8f8a0', travel: 'roll', pct: 0.07, bossX: 0.25, speed: 2, radius: 1, turns: 8, cost: 24,
         grow: { pct: 0.01, speed: 1, cost: 2 } },
-      // Quicken: `x` actions a turn, at `thrift` of their mana. Without the
-      // cheaper casts it only spent the same pool in half the time.
-      quicken: { name: 'Quicken', school: 'storm', kind: 'self', color: '#fff0c0', cost: 24, turns: 3, x: 2, thrift: 0.5,
-        grow: { cost: 3 } },
+      // Quicken: every `every`th Storm attack costs no mana and no turn, and
+      // nothing is cast to have it. It was two actions a turn at half mana,
+      // for 3 turns: "too short to be fun ... a chore to cast", and too
+      // strong to last longer (Tom, 2026-12-27). This wins about as many
+      // simulated fights as that did, with no upkeep. Which attack is the
+      // free one is the player's to arrange: three cheap ones, then a Ball
+      // Lightning. Nothing to master, as with Phoenix Heart.
+      quicken: { name: 'Quicken', school: 'storm', kind: 'passive', color: '#fff0c0', cost: 0, every: 4, grow: {} },
       // Blink 2 (Tom: through walls): any floor you have seen in range, and
       // what stands beside where you land loses its next action.
       blink2: { name: 'Blink 2', school: 'storm', kind: 'move', phases: true, color: '#d8ccff', travel: 'tile', cost: 8, range: 8,

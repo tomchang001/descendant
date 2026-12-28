@@ -186,7 +186,7 @@
   // empty one, top bar first, so learning a book needs no setting up.
   function fillBars() {
     for (const k of castable()) {
-      // Phoenix Heart works by itself: nothing to press.
+      // Phoenix Heart and Quicken work by themselves: nothing to press.
       if (B.spells[k].kind === 'passive' || bars.some((b) => b.includes(k))) continue;
       for (const b of bars) { const i = b.indexOf(null); if (i >= 0) { b[i] = k; break; } }
     }
@@ -197,7 +197,7 @@
   // is where the new school's spells go, so a swap keeps the layout.
   function clearBars() {
     const ok = castable();
-    for (const b of bars) for (let i = 0; i < b.length; i++) if (b[i] && !ok.includes(b[i])) b[i] = null;
+    for (const b of bars) for (let i = 0; i < b.length; i++) if (b[i] && (!ok.includes(b[i]) || B.spells[b[i]].kind === 'passive')) b[i] = null;
   }
   // Gear put on or off: a lent spell comes onto the bar, or leaves it.
   // Only that one: a spell the player took off the bar stays off.
@@ -789,7 +789,7 @@
     else if (S && S.travel === 'beam' && !R.charged(s.hero, cur)) castAt(s.hero.x, s.hero.y);
     // A cone has no range but is aimed (Flame Fan): by key it goes at the
     // target like a bolt; "no range" alone sent it at your own feet.
-    else if (S && (S.kind === 'self' || S.kind === 'area' || (!S.range && !['cone', 'roll'].includes(S.travel)))) castAt(s.hero.x, s.hero.y);
+    else if (S && (S.kind === 'self' || S.kind === 'area' || (!S.range && !['cone', 'roll', 'wall'].includes(S.travel)))) castAt(s.hero.x, s.hero.y);
     else if (target) castAt(target.x, target.y);
     // Shadow Leap may go where nothing is: it waits for a click.
     else if (S && S.travel === 'leap') { say([{ t: 'muted', msg: `${S.name}: nothing to strike in sight; click a tile to leap toward it.` }]); draw(); }
@@ -1312,9 +1312,9 @@
       cx.fillStyle = 'rgba(255,220,130,.95)'; cx.font = 'bold 12px monospace'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
       cx.fillText(s.firewall.tiles[0][0] === x && s.firewall.tiles[0][1] === y ? String(s.firewall.left) : '^', C(x), C(y) + 1);
     }
-    // The ball of lightning, and the way it has to roll.
-    if (s.ball) {
-      const b = s.ball, [x, y] = b.tiles[b.i], [ex, ey] = b.tiles[b.tiles.length - 1], [sx, sy] = b.tiles[0], col = B.spells.ball.color;
+    // The balls of lightning, and the way each has to roll.
+    for (const b of s.balls || []) {
+      const [x, y] = b.tiles[b.i], [ex, ey] = b.tiles[b.tiles.length - 1], [sx, sy] = b.tiles[0], col = B.spells.ball.color;
       cx.strokeStyle = 'rgba(248,248,160,.3)'; cx.setLineDash([2, 5]); cx.beginPath(); cx.moveTo(C(sx), C(sy)); cx.lineTo(C(ex), C(ey)); cx.stroke(); cx.setLineDash([]);
       cx.fillStyle = 'rgba(248,248,160,.16)'; cx.fillRect((x - 1) * T, (y - 1) * T, 3 * T, 3 * T);
       cx.fillStyle = col; cx.beginPath(); cx.arc(C(x), C(y), T * 0.34, 0, 7); cx.fill();
@@ -1518,7 +1518,7 @@
     counter: 'While it lasts, every melee blow you dodge from a monster beside you is struck back, armour ignored. It adds no dodge of its own: Dexterity and Stalk decide how often. Arrows are not answered.',
     bridge: 'Strength counts as at least this share of your Intelligence, and Intelligence of your Strength, gear included: put your points and gear in one and both your weapon and your spells use it. The price is part of your mana pool, held back until it lapses; nothing is spent to cast it.',
     meteor: `Falls on any floor you have seen, walls in the way or not, ${B.spells.meteor.delay} turns after the cast: everything within ${B.spells.meteor.radius} tiles of the middle takes the hit and burns (${Math.round(B.spells.meteor.burn * 100)}% of it again over ${B.spells.meteor.burnTurns} turns). Nothing hears it coming, so sleepers stay where they are; what it does not kill, it wakes. Never hurts you.`,
-    firewall: `A line of fire across the way you aim; where a hall is too narrow for all of it, the rest runs on down the hall. A monster is hit and set burning (${Math.round(B.spells.firewall.burn * 100)}% of the hit again) once a turn, for standing in it, walking through it, or being thrown across it by Explosion. Never hurts you. One at a time.`,
+    firewall: `A line of fire from your feet the way you aim, however far off you click, until it meets a wall. What comes at you down it burns all the way: back off, or push it along the fire. A monster is hit and set burning (${Math.round(B.spells.firewall.burn * 100)}% of the hit again) once a turn, for standing in it, walking through it, or being thrown along it by Explosion. Never hurts you. One at a time.`,
     phoenix: `Nothing to cast: once a dive, a blow that would kill you leaves you ${Math.round(B.spells.phoenix.back * 100)}% of your health instead, and puts out what burns or poisons you. Going to town makes it ready again. Works while Fire is one of your schools.`,
     well: `Each turn, once the monsters have moved, drags everything within ${B.spells.well.radius} tiles of its middle, in a clear line of it, ${B.spells.well.pull} tiles in (${B.spells.well.heavy} if heavy) and cripples it: half speed, and a weakness Exploit counts. It wakes sleepers. Bosses are crippled, not dragged. No damage: put something else in the middle.`,
     disint: `Takes two casts. The first draws it in, and pays; the second, free, lets it go where you aim. Hits everything on the line to the end of its range, through monsters, walls and all armour, and leaves the wall it went through open. Drawn in, it keeps ${B.spells.disint.hold} moves.`,
@@ -1526,8 +1526,8 @@
     blizzard: `On a spot you can see: everything within ${B.spells.blizzard.radius} tiles is hit and chilled (half speed) at the cast and each turn it lasts, walls or not. One at a time.`,
     glacier: `Ice on every free tile within ${B.spells.glacier.radius} of a spot you can see, 20 blocks in the open. What stands there is boxed in and chilled, and breaks a block in ${B.spells.glacier.blows} blows. You walk over it. Ice Burst does twice as much to anything beside a glacier's block, however far off.`,
     ice3: `Ice Armor 1 and 2 in one, and better than either: both are refused while it holds. The shell soaks ${B.spells.ice3.flat} damage plus a share of your max health, and all of the hit that breaks it, however big. The armour, and an aura that chills monsters within ${B.spells.ice3.radius} tiles, go on after the shell is gone.`,
-    ball: `Rolls away from you until it meets a wall, then back, and so on for ${B.spells.ball.turns} turns. On every tile it zaps whatever is within ${B.spells.ball.radius} of it for a share of that monster's full health: a quarter as much on a boss. Intelligence and gear do not change it, only Pierce does, so save it for the big ones. One at a time.`,
-    quicken: `${B.spells.quicken.x} actions a turn for ${B.spells.quicken.turns} turns, moving, casting or striking, and your other spells cost half as much meanwhile. The cast itself takes an ordinary turn.`,
+    ball: `Rolls away from you until it meets a wall, then back, and so on for ${B.spells.ball.turns} turns. On every tile it zaps whatever is within ${B.spells.ball.radius} of it for a share of that monster's full health: a quarter as much on a boss. Intelligence and gear do not change it, only Pierce does, so save it for the big ones. Throw as many as your mana allows: each rolls its own way.`,
+    quicken: `Nothing to cast: after ${B.spells.quicken.every - 1} Storm attacks, the next one costs no mana and takes no turn. Any Storm attack counts and the count keeps from fight to fight, so make the free one the dearest you have. Works while Storm is one of your schools.`,
     blink2: 'Its key or slot arms it; then click any explored floor in range, through walls or not. A monster beside where you land loses its next action (never two running).',
     cloud: `A cloud over a tile you can see (your own included): each turn it strikes up to ${B.spells.cloud.strikes} different monsters under it (radius ${B.spells.cloud.radius}, 21 tiles), at random, once each, while you cast something else: a lone monster takes one strike a turn. One at a time: casting again moves it and renews it. No shock.`,
   };
@@ -1624,13 +1624,13 @@
     const rows = (S.power && !S.martial && !('power' in S.grow) ? `<div class="row"><span class="lbl">Damage</span><span>${val('power')} <span class="muted">(fixed)</span></span><span></span></div>` : '')
       + Object.keys(S.grow).map((a) => `<div class="row"><span class="lbl">${LABEL[a]}</span><span><span data-pv>${val(a)}</span> <span class="muted">(lv ${m[a]}/${cap(a)}${a === 'cost' && thrift ? `, −${Math.round(thrift * 100)}%${R.heartOf(s.hero) && S.school === 'fire' ? ' with Fire Heart' : ' gear'}` : ''}${a === 'cost' && K.spellCost ? `, +${K.spellCost} armour` : ''}${a === 'power' && gearX ? `, gear +${Math.round(gearX * 100)}%` : ''}${a === 'power' && wand > 1 ? `, wand +${Math.round((wand - 1) * 100)}%${S.through ? ' on one foe' : ''}` : ''}${a === 'power' && heat > 1 ? `, with Fire Heart +${Math.round((heat - 1) * 100)}%` : ''})</span></span>
       <span>${btn(a, -1, canEdit() && m[a] > 0, '−')}${btn(a, 1, free > 0 && m[a] < cap(a), '+')}</span></div>`).join('');
-    const fixed = [S.kind === 'self' ? 'on yourself' : null, S.kind === 'area' && !S.martial ? 'around you' : null, S.travel === 'lob' ? 'lobbed' : null, S.kind === 'passive' ? 'works by itself' : null, ['sky', 'ground'].includes(S.travel) ? `radius ${S.radius} (${around(S.radius + 0.5) + 1} tiles)` : null, k === 'ice3' ? `${Math.round(S.duration * R.lastX())} moves` : null, k === 'ball' || k === 'quicken' ? `${S.turns} turns` : null, S.travel === 'cone' ? 'a cone from you' : null,
+    const fixed = [S.kind === 'self' ? 'on yourself' : null, S.kind === 'area' && !S.martial ? 'around you' : null, S.travel === 'lob' ? 'lobbed' : null, S.kind === 'passive' ? 'works by itself' : null, ['sky', 'ground'].includes(S.travel) ? `radius ${S.radius} (${around(S.radius + 0.5) + 1} tiles)` : null, k === 'ice3' ? `${Math.round(S.duration * R.lastX())} moves` : null, k === 'ball' || k === 'firewall' ? `${S.turns} turns` : null, S.travel === 'cone' ? 'a cone from you' : null,
       S.martial && S.kind === 'attack' && S.travel !== 'leap' ? 'melee' : 'range' in S && !('range' in S.grow) ? `range ${S.minRange ? `${S.minRange}–` : ''}${S.range}` : null,
       !('cost' in S.grow) && S.cost ? `${R.costOf(mastery, s.hero, k)} mana` : null, S.splash && !('splash' in S.grow) ? splashShape(S.splash) : null, S.trial ? 'trial' : null].filter(Boolean).join(' · ');
     const learns = R.isUtility(k) ? `<div class="muted">Learns from every hit your other ${B.schools[S.school].name.toLowerCase()} ${B.schools[S.school].martial ? 'skills' : 'spells'} land, never from its own casts.</div>` : '';
     return `<div class="card" style="border-color:${S.color}55"><h3 style="color:${S.color}">${S.name} <span class="muted small">${B.schools[S.school].name}${fixed ? ' · ' + fixed : ''}</span></h3>
       ${rows}<div class="muted">${NOTE[k] || ''}</div>${learns}${R.lent(s.hero, k) ? `<div class="t-r-artifact">${own().includes(k) ? `Free every ${R.kit(s.hero).freeLeap} turns while you wear Shadowstep.` : `Lent by Shadowstep: free, every ${R.kit(s.hero).freeLeap} turns. It learns nothing until you take up ${B.schools[S.school].name}.`}</div>` : ''}
-      <div class="muted small" style="margin-top:4px">${S.kind === 'passive' ? `Nothing to master.${!camp && R.rises(s.hero) ? ' <b class="t-good">Ready.</b>' : s.hero.ashes ? ' Spent for this dive.' : ''}` : `${Math.floor(m.hits)} hits · ${got} of ${B.mastery.pool} points${m.plus ? ` <span class="t-r-epic">+${m.plus} from gear</span>` : ''}${next ? ` · next at ${next}` : ' · pool full'}${free > 0 ? ` · <b class="t-good">${free} to place</b>` : ''}${m.born >= 1 ? ` · ${Math.floor(m.born)} inherited` : ''}`}</div></div>`;
+      <div class="muted small" style="margin-top:4px">${S.kind === 'passive' ? `Nothing to master.${k !== 'phoenix' ? '' : !camp && R.rises(s.hero) ? ' <b class="t-good">Ready.</b>' : s.hero.ashes ? ' Spent for this dive.' : ''}` : `${Math.floor(m.hits)} hits · ${got} of ${B.mastery.pool} points${m.plus ? ` <span class="t-r-epic">+${m.plus} from gear</span>` : ''}${next ? ` · next at ${next}` : ' · pool full'}${free > 0 ? ` · <b class="t-good">${free} to place</b>` : ''}${m.born >= 1 ? ` · ${Math.floor(m.born)} inherited` : ''}`}</div></div>`;
   }
 
   function panels() {
@@ -1655,7 +1655,7 @@
     if (bf.light) on.push(`<div style="color:${B.spells.ember.color}">Ember light +${bf.light.plus} · <b>${bf.light.left}</b></div>`);
     if (bf.stalk) on.push(`<div style="color:${B.spells.stalk.color}">Stalking: notice −${bf.stalk.cut}, dodge +${Math.round(bf.stalk.dodge * 100)}% · <b>${bf.stalk.left}</b></div>`);
     if (bf.ice) on.push(`<div style="color:${B.spells.ice.color}">Ice ${bf.ice.absorb}/${bf.ice.max}${bf.ice.deep ? ', and the hit that breaks it' : ''} · <b>${bf.ice.left}</b></div>`);
-    if (bf.quick) on.push(`<div style="color:${B.spells.quicken.color}">Quickened: ${bf.quick.x} actions a turn, spells at half mana · <b>${bf.quick.left}</b></div>`);
+    if (!camp && R.hasQuick(H)) { const n = R.quickIn(H); on.push(`<div style="color:${B.spells.quicken.color}">Quicken: ${n ? `a free Storm attack after <b>${n}</b> more` : '<b>your next Storm attack is free</b>'}</div>`); }
     if (bf.charge) on.push(`<div style="color:${B.spells.disint.color}">Disintegrate drawn in: <b>cast it again to let it go</b> · <b>${bf.charge.left}</b></div>`);
     if (!camp && R.rises(H)) on.push(`<div style="color:${B.spells.phoenix.color}">Phoenix Heart: <b>ready</b></div>`);
     if (bf.counter) on.push(`<div style="color:${B.spells.counter.color}">Answering blade: ${Math.round(bf.counter.power * 100)}% back on a dodge · <b>${bf.counter.left}</b></div>`);

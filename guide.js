@@ -280,11 +280,12 @@
         `<b>A third book for Arcane, Fire, Cold and Storm</b>, three spells each: at the bottom of the Merchant page, ${num(S.tier3Price)} gold. You do not need the second book first, and the second is still worth having: the third does new things more than bigger ones.`,
         `<b>Fire</b> strikes where nobody has seen you, and gets up again once a dive. <b>Arcane</b> decides where the monsters stand. <b>Cold</b> turns one hit of any size aside, and at last kills what it holds. <b>Storm</b> takes a share of a monster's full health, however much that is.`,
         `Read a spell's card before you use it: several have a rule of their own.`),
-      first: `Buy for the school whose spells you have already mastered. A new spell learns from its own hits, but ${B.spells.quicken.name}, ${B.spells.blink2.name}, ${B.spells.ice3.name}, ${B.spells.glacier.name} and ${B.spells.door.name} learn from the rest of their school.`,
+      first: `Buy for the school whose spells you have already mastered. A new spell learns from its own hits, but ${B.spells.blink2.name}, ${B.spells.ice3.name}, ${B.spells.glacier.name} and ${B.spells.door.name} learn from the rest of their school.`,
       more: () => `<h3>Together</h3>${ul(
         `<b>${B.spells.well.name}, then ${B.spells.mortar.name}.</b> The well packs them into one shell's reach.`,
         `<b>${B.spells.glacier.name}, then ${B.spells.iceBurst.name}.</b> Twice the damage beside a glacier's ice, from as far off as you can see it.`,
-        `<b>${B.spells.firewall.name}, then ${B.spells.explosion.name}.</b> What you throw across the fire burns on the way.`,
+        `<b>${B.spells.firewall.name}, then ${B.spells.explosion.name}.</b> The fire runs away from you, and so does what you push: they burn going out, and again coming back.`,
+        `<b>${B.spells.quicken.name} and ${B.spells.ball.name}.</b> Spend the cheap Storm attacks first, and let the free one be the ball.`,
         `<b>${B.spells.meteor.name} on a sleeping crowd.</b> It lands two turns after you cast it. Be somewhere else.`)}`,
     },
     {

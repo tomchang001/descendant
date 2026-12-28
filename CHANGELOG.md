@@ -1,5 +1,17 @@
 # Descendant: what changed
 
+## 1.13 (27 December)
+
+- **Firewall runs away from you now, not across.** It starts at your feet and
+  burns seven tiles toward wherever you click, near or far. Whatever comes at
+  you down it burns every turn.
+- **Quicken works by itself.** After three Storm attacks, the next one costs no
+  mana and takes no turn. Nothing to cast or keep up; a line at the top right
+  counts for you. Any points you had put in it are gone: there is nothing left
+  in it to master.
+- **Ball Lightning: throw as many as you like.** Each rolls its own way for its
+  own eight turns.
+
 ## 1.12 (27 December)
 
 **The deep books**
