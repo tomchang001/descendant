@@ -2637,8 +2637,9 @@
     smite(s, 'firewall', spell(s.mastery, 'firewall'), m, ev, w);
   }
   // A turn of one ball: a zap for everything beside it on every tile it
-  // rolls over, told and dealt together. A share of its full health, so
-  // neither Intelligence nor gear moves it, but for Pierce.
+  // rolls over, told and dealt together. A share of the health it has left,
+  // zap by zap, down to `floor` of the whole and no further; so neither
+  // Intelligence nor gear moves it, but for Pierce.
   function rollOn(s, b, ev) {
     const sp = spell(s.mastery, 'ball'), n = new Map(), from = b.tiles[b.i];
     for (let i = 0; i < b.v && b.tiles.length > 1; i++) {
@@ -2650,9 +2651,15 @@
     ev.push({ t: 'bolt', from, to: b.tiles[b.i], color: sp.color });
     for (const [m, zaps] of n) {
       if (m.hp <= 0) continue;
-      const rs = resist(m, Math.max(1, Math.round(m.max * sp.pct * (MT(m).boss ? sp.bossX : 1) * zaps)), 'storm', pierceOf(s.hero, 'storm'));
+      const over = m.hp - Math.ceil(m.max * sp.floor);
+      if (over <= 0) {
+        // Said once a ball, or it looks like a miss.
+        if (!b.told) { b.told = true; ev.push({ t: 'muted', msg: `The ball rolls past the ${MT(m).name}: it takes nothing from what is down to ${Math.round(sp.floor * 100)}% health.` }); }
+        continue;
+      }
+      const rs = resist(m, Math.max(1, Math.round(m.hp * (1 - Math.pow(1 - sp.pct * (MT(m).boss ? sp.bossX : 1), zaps)))), 'storm', pierceOf(s.hero, 'storm'));
       taught(s, 'ball', m, ev, b);
-      hurt(s, m, rs.dmg, ev, sp.name + (zaps > 1 ? ` (${zaps} zaps)` : ''), rs.note, 'storm');
+      hurt(s, m, Math.min(rs.dmg, over), ev, sp.name + (zaps > 1 ? ` (${zaps} zaps)` : ''), rs.note, 'storm');
     }
   }
   // The end of your action, before the monsters': what falls, burns, blows

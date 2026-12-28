@@ -1526,7 +1526,7 @@
     blizzard: `On a spot you can see: everything within ${B.spells.blizzard.radius} tiles is hit and chilled (half speed) at the cast and each turn it lasts, walls or not. One at a time.`,
     glacier: `Ice on every free tile within ${B.spells.glacier.radius} of a spot you can see, 20 blocks in the open. What stands there is boxed in and chilled, and breaks a block in ${B.spells.glacier.blows} blows. You walk over it. Ice Burst does twice as much to anything beside a glacier's block, however far off.`,
     ice3: `Ice Armor 1 and 2 in one, and better than either: both are refused while it holds. The shell soaks ${B.spells.ice3.flat} damage plus a share of your max health, and all of the hit that breaks it, however big. The armour, and an aura that chills monsters within ${B.spells.ice3.radius} tiles, go on after the shell is gone.`,
-    ball: `Rolls away from you until it meets a wall, then back, and so on for ${B.spells.ball.turns} turns. On every tile it zaps whatever is within ${B.spells.ball.radius} of it for a share of that monster's full health: a quarter as much on a boss. Intelligence and gear do not change it, only Pierce does, so save it for the big ones. Throw as many as your mana allows: each rolls its own way.`,
+    ball: `Rolls away from you until it meets a wall, then back, and so on for ${B.spells.ball.turns} turns. On every tile it zaps whatever is within ${B.spells.ball.radius} of it for a share of the health that monster has left: an eighth as much on a boss, and nothing once it is down to ${Math.round(B.spells.ball.floor * 100)}%. Intelligence and gear do not change it, only Pierce does, so roll it at the big ones while they are fresh, and finish them with something else. Throw as many as your mana allows: each rolls its own way.`,
     quicken: `Nothing to cast: after ${B.spells.quicken.every - 1} Storm attacks, the next one costs no mana and takes no turn. Any Storm attack counts and the count keeps from fight to fight, so make the free one the dearest you have. Works while Storm is one of your schools.`,
     blink2: 'Its key or slot arms it; then click any explored floor in range, through walls or not. A monster beside where you land loses its next action (never two running).',
     cloud: `A cloud over a tile you can see (your own included): each turn it strikes up to ${B.spells.cloud.strikes} different monsters under it (radius ${B.spells.cloud.radius}, 21 tiles), at random, once each, while you cast something else: a lone monster takes one strike a turn. One at a time: casting again moves it and renews it. No shock.`,
@@ -1576,7 +1576,7 @@
       : a === 'astray' ? `${Math.round(p.astray * 100)}% of arrows`
       : a === 'turns' ? `${Math.round(p.turns)} turns`
       : a === 'long' ? `${Math.round(p.long)} tiles`
-      : a === 'pct' ? `${Math.round(p.pct * 100)}% of its full health a zap`
+      : a === 'pct' ? `${Math.round(p.pct * 100)}% of the health it has left, a zap`
       : a === 'speed' ? `${Math.round(p.speed)} tiles a turn`
       : a === 'debuff' ? `+${Math.round(p.debuff * 100)}%${p.debuffMax === 1 ? ', one' : ` each, ${p.debuffMax} at most`}`
       : a === 'refund' ? (p.refund ? `+${p.refund} mana a kill` : 'none')

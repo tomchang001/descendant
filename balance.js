@@ -4,7 +4,7 @@
   const BAL = {
     // The version players quote in a report: the CHANGELOG's heading for it.
     // Shown on the sheet's menu and written into exported saves.
-    version: '1.13',
+    version: '1.14',
 
     // A dungeon level: rooms joined by corridors, on a grid this size. It is
     // also the size of the view: a dungeon with a bigger `level` of its own
@@ -1597,15 +1597,25 @@
         grow: { power: 4 / 3, turns: 1, cost: 1 } },
 
       // STORM III (2026-12-27; what tier 3 is for: Fire III).
-      // Ball Lightning (Tom: a share of a monster's full health, faster as
-      // it is mastered, several hits): it rolls away from you, `speed` tiles
-      // a turn, and turns back at a wall. On every tile it zaps what is
-      // beside it for `pct` of its full health, a quarter of that on a boss.
-      // So neither depth nor gear makes it better or worse: it is for the
-      // big ones. As many at once as the mana allows (Tom, 2026-12-27, after
+      // Ball Lightning (Tom: a share of a monster's health, faster as it is
+      // mastered, several hits): it rolls away from you, `speed` tiles a
+      // turn, and turns back at a wall. On every tile it zaps what is beside
+      // it for `pct` of the health it has LEFT, an eighth of that on a boss,
+      // and nothing once it is down to `floor` of its full health. So
+      // neither depth nor gear makes it better or worse: it is for the big
+      // ones, and something else has to finish them. It was a share of full
+      // health to the end, and did 90% of a mastered Storm hero's damage
+      // whatever a monster's health was (Tom, 2026-12-27: "probably too
+      // strong. It may take a % of remaining health and have a limit").
+      // Without the limit the share alone hardly slowed it. With it the rate
+      // hardly matters to who wins (7% to 20% simulated alike), so it is set
+      // for feel (Tom: at 10% "I'll have to hit it a number of times"): five
+      // zaps to half, three when mastered, which is one pass of the ball. A
+      // boss's share came down as the rate went up, so a zap on one is what
+      // it was. As many at once as the mana allows (Tom, 2026-12-27, after
       // playing it: "limited enough to allow multiple to exist at once").
-      ball: { name: 'Ball Lightning', school: 'storm', kind: 'attack', color: '#f8f8a0', travel: 'roll', pct: 0.07, bossX: 0.25, speed: 2, radius: 1, turns: 8, cost: 24,
-        grow: { pct: 0.01, speed: 1, cost: 2 } },
+      ball: { name: 'Ball Lightning', school: 'storm', kind: 'attack', color: '#f8f8a0', travel: 'roll', pct: 0.15, floor: 0.5, bossX: 0.125, speed: 2, radius: 1, turns: 8, cost: 24,
+        grow: { pct: 0.02, speed: 1, cost: 2 } },
       // Quicken: every `every`th Storm attack costs no mana and no turn, and
       // nothing is cast to have it. It was two actions a turn at half mana,
       // for 3 turns: "too short to be fun ... a chore to cast", and too

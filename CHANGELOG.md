@@ -1,5 +1,13 @@
 # Descendant: what changed
 
+## 1.14 (27 December)
+
+- **Ball Lightning halves things, and no more.** Each zap takes 15% of the
+  health a monster has left (it was 7% of its full health), and stops at half.
+  So it brings anything down to half fast, however big, and something else has
+  to finish it: Lightning, or a Thundercloud. Bosses lose an eighth as much a
+  zap.
+
 ## 1.13 (27 December)
 
 - **Firewall runs away from you now, not across.** It starts at your feet and
